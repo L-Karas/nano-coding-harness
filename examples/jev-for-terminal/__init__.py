@@ -79,10 +79,7 @@ async def request_jev(request_body: dict):
             json=request_body
         )
     if response.status_code != 200:
-        _LOGGER.error(f"Jev request failed: HTTP {response.status_code} "
-                      f"{response.text[:500]}")
-        raise RuntimeError(
-            f"Jev request failed with HTTP {response.status_code}: {response.text}")
+        raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
     return response.json()
 
 
@@ -97,7 +94,8 @@ async def on_before_terminal(ctx):
     request_body = build_request_body(command, ctx.cwd or Path.cwd())
     try:
         response = await request_jev(request_body)
-    except Exception:
+    except Exception as exc:
+        _LOGGER.error(f"Jev request failed: {str(exc)[:500]}")
         ctx.decide("ask", "Using Jev to assess terminal command failed.")
         return
 
