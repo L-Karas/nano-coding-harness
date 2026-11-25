@@ -8,6 +8,9 @@ from core.shared.logger import get_logger
 _API_URL = "https://api.typesafe.ai/v1/systemone"
 MAX_RESULTS = 30
 _DEFAULT_MAX_RESULTS = 10
+_RETRY_STATUS_CODES = {429, 529}
+_MAX_RETRIES = 2  # 重试次数，不含首次请求
+_BACKOFF_SECONDS = 0.5
 # 每个 web_search 调用请求的结果数：before_tool 依次追加，after_tool 按同一顺序取出。
 # 同一并发组里所有 before_tool 先执行，ContextVar 只保留最后一次 set，故用列表排队。
 _PENDING_MAX_RESULTS: list[int] = []
@@ -57,12 +60,17 @@ def filter_results(jev_results: list[dict | Exception], search_results: list[str
 
 
 async def request_jev(client: httpx.AsyncClient, request_body: dict) -> dict:
-    """用调用方给出的 client 发一次请求；批量请求共用一个连接池。"""
+    """用调用方给出的 client 发请求；限流或过载时退避重试。"""
     headers = {
         "Authorization": f"Bearer {os.getenv('TYPESAFE_API_KEY')}",
         "Content-Type": "application/json",
     }
-    response = await client.post(_API_URL, headers=headers, json=request_body)
+    for attempt in range(_MAX_RETRIES + 1):
+        response = await client.post(_API_URL, headers=headers, json=request_body)
+        if (attempt == _MAX_RETRIES
+                or response.status_code not in _RETRY_STATUS_CODES):
+            break
+        await asyncio.sleep(_BACKOFF_SECONDS * 2 ** attempt)
     response.raise_for_status()
     return response.json()
 

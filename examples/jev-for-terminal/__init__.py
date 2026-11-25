@@ -1,3 +1,4 @@
+import asyncio
 import os
 from pathlib import Path
 
@@ -7,6 +8,9 @@ from httpx import AsyncClient
 from core.shared.logger import get_logger
 
 _THRESHOLD = 0.8
+_RETRY_STATUS_CODES = {429, 529}
+_MAX_RETRIES = 2  # 重试次数，不含首次请求
+_BACKOFF_SECONDS = 0.5
 _LOGGER = get_logger("jev-for-terminal")
 
 
@@ -73,11 +77,16 @@ async def request_jev(request_body: dict):
         "Content-Type": "application/json"
     }
     async with AsyncClient(timeout=3) as client:
-        response = await client.post(
-            url=url,
-            headers=headers,
-            json=request_body
-        )
+        for attempt in range(_MAX_RETRIES + 1):
+            response = await client.post(
+                url=url,
+                headers=headers,
+                json=request_body
+            )
+            if (attempt == _MAX_RETRIES
+                    or response.status_code not in _RETRY_STATUS_CODES):
+                break
+            await asyncio.sleep(_BACKOFF_SECONDS * 2 ** attempt)
     if response.status_code != 200:
         raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
     return response.json()
