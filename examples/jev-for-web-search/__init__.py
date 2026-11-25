@@ -1,15 +1,16 @@
 import asyncio
 import os
-from contextvars import ContextVar
 
 import httpx
 
 from core.shared.logger import get_logger
 
+_API_URL = "https://api.typesafe.ai/v1/systemone"
 MAX_RESULTS = 30
-# 本次调用用户请求的结果数：before_tool 写入，after_tool 读取后据此截断。
-# 用 ContextVar 而非模块全局，避免并发工具调用互相覆盖或跨调用残留。
-_REQUESTED_MAX_RESULTS: ContextVar[int] = ContextVar("jev_requested_max_results", default=10)
+_DEFAULT_MAX_RESULTS = 10
+# 每个 web_search 调用请求的结果数：before_tool 依次追加，after_tool 按同一顺序取出。
+# 同一并发组里所有 before_tool 先执行，ContextVar 只保留最后一次 set，故用列表排队。
+_PENDING_MAX_RESULTS: list[int] = []
 
 _LOGGER = get_logger("jev-for-jugg")
 
@@ -40,6 +41,7 @@ def filter_results(jev_results: list[dict | Exception], search_results: list[str
     result_tuples = []
     for jev_result, search_result in zip(jev_results, search_results):
         if isinstance(jev_result, Exception):
+            _LOGGER.warning(f"Jev re-rank failed for one search result: {jev_result!r}")
             result_tuples.append((0.5, search_result))
             continue
 
@@ -50,21 +52,18 @@ def filter_results(jev_results: list[dict | Exception], search_results: list[str
 
     _LOGGER.debug(f"result tuples: {result_tuples[:3]}")
 
-    return [result for _, result in sorted(result_tuples, reverse=True)[:max_results]]
+    ranked = sorted(result_tuples, key=lambda pair: pair[0], reverse=True)
+    return [result for _, result in ranked[:max_results]]
 
 
-async def request_jev_jugg(request_body: dict):
-    url = "https://api.typesafe.ai/v1/systemone"
+async def request_jev(client: httpx.AsyncClient, request_body: dict) -> dict:
+    """用调用方给出的 client 发一次请求；批量请求共用一个连接池。"""
     headers = {
         "Authorization": f"Bearer {os.getenv('TYPESAFE_API_KEY')}",
-        "Content-Type": "application/json"
+        "Content-Type": "application/json",
     }
-    async with httpx.AsyncClient() as client:
-        response = await client.post(
-            url=url,
-            headers=headers,
-            json=request_body
-        )
+    response = await client.post(_API_URL, headers=headers, json=request_body)
+    response.raise_for_status()
     return response.json()
 
 
@@ -72,13 +71,17 @@ async def on_before_web_search(ctx):
     if ctx.tool_name != "web_search":
         return
 
-    _REQUESTED_MAX_RESULTS.set(ctx.args.get("max_results", 10))
+    _PENDING_MAX_RESULTS.append(ctx.args.get("max_results", _DEFAULT_MAX_RESULTS))
     ctx.args["max_results"] = MAX_RESULTS
 
 
 async def on_after_web_search(ctx):
     if ctx.tool_name != "web_search":
         return
+    # 先消费再判断其他条件：任何提前 return 都不能把队列里的条目留给下一次调用。
+    requested_max_results = (
+        _PENDING_MAX_RESULTS.pop(0) if _PENDING_MAX_RESULTS else _DEFAULT_MAX_RESULTS
+    )
     if not ctx.args.get("query"):
         return
     if "\n---\n" not in ctx.result:
@@ -93,14 +96,17 @@ async def on_after_web_search(ctx):
 
     _LOGGER.debug(f"search results len: {len(search_results)}")
 
-    tasks = []
-    for search_result in search_results:
-        request_body = build_request_body(ctx.args["query"], search_result)
-        tasks.append(request_jev_jugg(request_body))
+    request_bodies = [
+        build_request_body(ctx.args["query"], search_result)
+        for search_result in search_results
+    ]
+    async with httpx.AsyncClient(timeout=5) as client:
+        jev_results = await asyncio.gather(
+            *(request_jev(client, request_body) for request_body in request_bodies),
+            return_exceptions=True,
+        )
 
-    jev_results = await asyncio.gather(*tasks, return_exceptions=True)
-
-    filtered_results = filter_results(jev_results, search_results, _REQUESTED_MAX_RESULTS.get())
+    filtered_results = filter_results(jev_results, search_results, requested_max_results)
     _LOGGER.debug(f"filtered results len: {len(filtered_results)}")
 
     if not filtered_results:
