@@ -300,7 +300,7 @@ def start_agent_runtime() -> AgentRuntime:
 
     def _warmup() -> None:
         """后台预热 MCP 连接。"""
-        from core.mcp.mcp_client import warmup
+        from core.mcp import warmup
         warmup()
 
     # 后台线程预热 MCP 连接（阻塞至就绪或失败），避免首个 agent 轮次被慢建连卡住

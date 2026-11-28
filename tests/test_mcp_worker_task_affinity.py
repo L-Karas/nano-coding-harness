@@ -19,7 +19,8 @@ from types import SimpleNamespace
 
 import anyio
 
-import core.mcp.mcp_client as mcp_client
+import core.mcp.client_manager as mcp_client_manager
+import core.mcp.runtime as mcp_runtime
 import core.config as config
 
 
@@ -71,16 +72,16 @@ class _FakeGroup:
 
 def _reset_worker() -> None:
     """停掉本用例启动的 manager（各 server 常驻 task）并清模块单例，保证干净起点。"""
-    manager = mcp_client.peek_client_manager()
+    manager = mcp_runtime.peek_client_manager()
     if manager is not None:
         try:
-            asyncio.run_coroutine_threadsafe(manager.aclose(), mcp_client._get_loop()).result(5)
+            asyncio.run_coroutine_threadsafe(manager.aclose(), mcp_runtime.get_loop()).result(5)
         except Exception:
             pass
-    if mcp_client._manager_future is not None:
-        mcp_client._manager_future.cancel()
-    mcp_client._reset_manager_future()
-    mcp_client._last_attempt_at = 0.0
+    if mcp_runtime._manager_future is not None:
+        mcp_runtime._manager_future.cancel()
+    mcp_runtime._reset_manager_future()
+    mcp_runtime._last_attempt_at = 0.0
 
 
 def _wait_until(pred, timeout: float = 5.0) -> bool:
@@ -100,17 +101,17 @@ def test_connect_and_disconnect_run_in_the_same_task(monkeypatch, tmp_path):
     config_file.write_text(json.dumps(configs), encoding="utf-8")
     monkeypatch.setattr(config.PATHS, "MCP_CONFIG_FILE", config_file)
     group = _FakeGroup()
-    monkeypatch.setattr(mcp_client, "ClientSessionGroup", lambda component_name_hook=None: group)
+    monkeypatch.setattr(mcp_client_manager, "ClientSessionGroup", lambda component_name_hook=None: group)
     _reset_worker()
     try:
-        manager = mcp_client.get_client_manager()  # 首连 a、b（各自常驻 task，并发）
+        manager = mcp_runtime.get_client_manager()  # 首连 a、b（各自常驻 task，并发）
         # 配置变化：删除 a；修改 b（disconnect + reconnect）；新增 c。
         # get_client_manager 只触发后台配置同步（立即返回），等常驻 task 收敛完成再断言。
         config_file.write_text(json.dumps({"mcpServers": {
             "b": {"command": "b", "args": ["--changed"]},
             "c": {"command": "c", "args": []},
         }}), encoding="utf-8")
-        mcp_client.get_client_manager()
+        mcp_runtime.get_client_manager()
         settled = _wait_until(lambda: set(manager.session_map) == {"b", "c"}
                               and len(group.disconnected) == 2)
         assert settled, (f"后台收敛未完成: sessions={set(manager.session_map)}, "

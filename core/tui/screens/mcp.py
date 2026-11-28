@@ -111,7 +111,7 @@ class MCPServersScreen(_InlineConfirm, _ListPickerScreen):
     def _refresh(self) -> None:
         """重取快照并就地重建；取数失败保留旧列表（空快照也照常重建，空窗仍可 Insert）。"""
         try:
-            from core.mcp.mcp_client import get_mcp_server_list
+            from core.mcp import get_mcp_server_list
             servers = get_mcp_server_list()
         except Exception:
             return
@@ -183,7 +183,7 @@ class MCPServersScreen(_InlineConfirm, _ListPickerScreen):
         server = str(olist.get_option_at_index(olist.highlighted).id)
         enable = self._servers.get(server, {}).get("status") == "disabled"
         try:
-            from core.mcp.mcp_client import set_mcp_server_enabled
+            from core.mcp import set_mcp_server_enabled
             ok, message = set_mcp_server_enabled(server, enable)
         except Exception as exc:
             self.app.notify(f"Failed to toggle: {_error_text(exc)}", title="⚠️ MCP", severity="error")
@@ -211,7 +211,7 @@ class MCPServersScreen(_InlineConfirm, _ListPickerScreen):
         unconfigure 立即返回（连接后台收敛），本地删行重建；删空也不关窗（空态可继续 Insert）。
         """
         try:
-            from core.mcp.mcp_client import unconfigure_mcp_server
+            from core.mcp import unconfigure_mcp_server
             ok, message = unconfigure_mcp_server(server)
         except Exception as exc:
             self.app.notify(f"Failed to remove: {_error_text(exc)}", title="⚠️ MCP", severity="error")
@@ -404,7 +404,7 @@ class MCPConfigScreen(_ArrowNav, ModalScreen[bool]):
             self.app.notify(str(exc), title="⚠️ MCP", severity="error")
             return
         try:
-            from core.mcp.mcp_client import configure_mcp_server
+            from core.mcp import configure_mcp_server
             ok, message = configure_mcp_server(json.dumps(payload, ensure_ascii=False))
         except Exception as exc:
             self.app.notify(f"Failed to configure: {_error_text(exc)}", title="⚠️ MCP", severity="error")

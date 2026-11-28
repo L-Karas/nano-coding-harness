@@ -168,7 +168,7 @@ class _CommandFlow:
     def _open_mcp(self) -> None:
         """/mcp：MCP server 列表（懒导入 + 异常兜底；servers 为空也打开，窗内可 Insert 配置）。"""
         try:
-            from core.mcp.mcp_client import get_mcp_server_list
+            from core.mcp import get_mcp_server_list
             servers = get_mcp_server_list()
         except Exception as exc:
             self._notify(str(exc), title="⚠️ MCP Servers", severity="error")

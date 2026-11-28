@@ -3,7 +3,7 @@ import asyncio
 
 import pytest
 
-import core.mcp.mcp_client as mcp_client
+import core.mcp as mcp_pkg
 from core.tui.screens import MCPServersScreen, MCPToolsScreen
 from tests.support import chat_app, option_texts
 
@@ -26,8 +26,8 @@ def state(monkeypatch):
         return {name: {"status": info["status"], "tools": list(info["tools"])}
                 for name, info in servers.items()}
 
-    monkeypatch.setattr(mcp_client, "set_mcp_server_enabled", _set_enabled)
-    monkeypatch.setattr(mcp_client, "get_mcp_server_list", _snapshot)
+    monkeypatch.setattr(mcp_pkg, "set_mcp_server_enabled", _set_enabled)
+    monkeypatch.setattr(mcp_pkg, "get_mcp_server_list", _snapshot)
     return servers, calls
 
 
@@ -64,7 +64,7 @@ def test_ctrl_e_toggles_and_disabled_enter_does_not_open_tools(state):
 
 def test_failed_server_enter_does_not_open_tools(monkeypatch):
     servers = {"demo": {"status": "failed", "tools": [{"tool_name": "stale"}]}}
-    monkeypatch.setattr(mcp_client, "get_mcp_server_list", lambda: servers)
+    monkeypatch.setattr(mcp_pkg, "get_mcp_server_list", lambda: servers)
 
     async def main():
         async with chat_app() as (app, pilot):

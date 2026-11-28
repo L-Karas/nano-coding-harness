@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import mcp_types
 import pytest
 
-import core.mcp.mcp_client as mcp_client
+import core.mcp.client_manager as mcp_client_manager
 import core.tools.vision as vision
 from core.tools.tool_pool import ToolPool, _McpEntry
 from core.tools.tool_result import ImageAttachment, ToolResult
@@ -31,9 +31,9 @@ def _image(data: str, mime_type: str = "image/png") -> mcp_types.ImageContent:
     return mcp_types.ImageContent(type="image", data=data, mime_type=mime_type)
 
 
-def _manager(content, *, is_error: bool = False) -> mcp_client.ClientManager:
+def _manager(content, *, is_error: bool = False) -> mcp_client_manager.ClientManager:
     """session_group / tool_handlers 都被替换成内存假实现，不建任何连接。"""
-    manager = mcp_client.ClientManager({"mcpServers": {}})
+    manager = mcp_client_manager.ClientManager({"mcpServers": {}})
     manager.tool_handlers["shot"] = lambda **kwargs: "sync"
 
     async def call_tool(name, args):
@@ -206,7 +206,7 @@ def test_server_error_propagates_and_pool_encodes_it():
 
     manager.session_group = SimpleNamespace(call_tool=raising)
 
-    with pytest.raises(mcp_client.McpToolError, match="MCP tool 'shot' failed: server exploded") as info:
+    with pytest.raises(mcp_client_manager.McpToolError, match="MCP tool 'shot' failed: server exploded") as info:
         asyncio.run(manager.tool_call_async("shot", None, {}))
     assert isinstance(info.value.__cause__, RuntimeError), "原始异常保留在 __cause__"
 
@@ -222,7 +222,7 @@ def test_sync_error_propagates():
         raise RuntimeError("sync boom")
 
     manager.session_group = SimpleNamespace(call_tool=raising)
-    with pytest.raises(mcp_client.McpToolError, match="failed: sync boom"):
+    with pytest.raises(mcp_client_manager.McpToolError, match="failed: sync boom"):
         manager.tool_call("shot")
 
 
@@ -233,24 +233,24 @@ def test_exception_without_message_falls_back_to_its_type():
         raise KeyError()
 
     manager.session_group = SimpleNamespace(call_tool=raising)
-    with pytest.raises(mcp_client.McpToolError, match="failed: KeyError"):
+    with pytest.raises(mcp_client_manager.McpToolError, match="failed: KeyError"):
         asyncio.run(manager.tool_call_async("shot", None, {}))
 
 
 def test_async_timeout_propagates(monkeypatch):
-    monkeypatch.setattr(mcp_client, "_TOOL_CALL_TIMEOUT", 0.05)
+    monkeypatch.setattr(mcp_client_manager, "_TOOL_CALL_TIMEOUT", 0.05)
     manager = _manager([])
 
     async def hang(name, args):
         await asyncio.Event().wait()
 
     manager.session_group = SimpleNamespace(call_tool=hang)
-    with pytest.raises(mcp_client.McpToolError, match="timed out after 0.05s"):
+    with pytest.raises(mcp_client_manager.McpToolError, match="timed out after 0.05s"):
         asyncio.run(manager.tool_call_async("shot", None, {}))
 
 
 def test_sync_timeout_propagates_and_cancels_the_pending_call(monkeypatch):
-    monkeypatch.setattr(mcp_client, "_TOOL_CALL_TIMEOUT", 0.05)
+    monkeypatch.setattr(mcp_client_manager, "_TOOL_CALL_TIMEOUT", 0.05)
     manager = _manager([])
     cancelled = threading.Event()
 
@@ -261,12 +261,12 @@ def test_sync_timeout_propagates_and_cancels_the_pending_call(monkeypatch):
             cancelled.set()
 
     manager.session_group = SimpleNamespace(call_tool=hang)
-    with pytest.raises(mcp_client.McpToolError, match="timed out after 0.05s"):
+    with pytest.raises(mcp_client_manager.McpToolError, match="timed out after 0.05s"):
         manager.tool_call("shot")
     assert cancelled.wait(2), "超时必须取消 MCP loop 上仍在跑的调用，不能悬挂"
 
 
-@pytest.mark.parametrize("module", ["core.mcp", "core.tools", "core.mcp.mcp_client"])
+@pytest.mark.parametrize("module", ["core.mcp", "core.tools", "core.mcp.client_manager"])
 def test_modules_import_standalone(module):
     """core.mcp 与 core.tools 互不依赖导入顺序（回归：曾因包级循环导入直接 ImportError）。"""
     proc = subprocess.run([sys.executable, "-c", f"import {module}"],

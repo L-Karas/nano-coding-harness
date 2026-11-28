@@ -3,7 +3,8 @@
 import json
 from types import SimpleNamespace
 
-import core.mcp.mcp_client as mcp_client
+import core.mcp.client_manager as mcp_client_manager
+import core.mcp.runtime as mcp_runtime
 import core.config as config
 
 
@@ -13,7 +14,7 @@ def test_tool_snapshot_groups_by_config_server(monkeypatch, tmp_path):
                            encoding="utf-8")
     monkeypatch.setattr(config.PATHS, "MCP_CONFIG_FILE", config_file)
 
-    manager = mcp_client.ClientManager({"mcpServers": {}})
+    manager = mcp_client_manager.ClientManager({"mcpServers": {}})
     manager.session_group = SimpleNamespace(tools={
         "mcp__my_server__echo__now": SimpleNamespace(description="echo", input_schema={"type": "object"}),
         "mcp__other__x": SimpleNamespace(description="x", input_schema={}),
@@ -25,6 +26,6 @@ def test_tool_snapshot_groups_by_config_server(monkeypatch, tmp_path):
     assert set(manager.tool_handlers) == {"mcp__my_server__echo__now"}
     assert [t["function"]["name"] for t in manager.list_tools()] == ["mcp__my_server__echo__now"]
 
-    monkeypatch.setattr(mcp_client, "_ready_manager", manager)
-    assert mcp_client.get_mcp_server_list() == {
+    monkeypatch.setattr(mcp_runtime, "_ready_manager", manager)
+    assert mcp_client_manager.get_mcp_server_list() == {
         "my server": {"status": "connected", "tools": rows}}

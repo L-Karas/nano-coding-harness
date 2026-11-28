@@ -20,16 +20,17 @@ import sys
 from pathlib import Path
 from types import SimpleNamespace
 
-import core.mcp.mcp_client as mcp_client
+import core.mcp.client_manager as mcp_client_manager
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 
 _EXIT_SCRIPT = """
-import core.mcp.mcp_client as mcp_client
+import core.mcp.config as mcp_config
+import core.mcp.runtime as mcp_runtime
 
 # 连不上的 server：_manage_server 走 except 分支后停在 commands.get()
-mcp_client._read_config = lambda: {"mcpServers": {"broken": {"command": "no-such-command-xyz"}}}
-mcp_client.get_client_manager()
+mcp_config.read_config = lambda: {"mcpServers": {"broken": {"command": "no-such-command-xyz"}}}
+mcp_runtime.get_client_manager()
 print("exiting", flush=True)
 """
 
@@ -72,7 +73,7 @@ def test_exit_leaves_no_pending_mcp_tasks():
 
 def test_manage_server_finalized_outside_loop_is_quiet():
     """解释器收尾时协程在 loop 外被关闭：finally 不能再取 running loop。"""
-    manager = mcp_client.ClientManager({"mcpServers": {}})
+    manager = mcp_client_manager.ClientManager({"mcpServers": {}})
     manager.session_group = _FakeGroup()
     loop = asyncio.new_event_loop()
     commands: asyncio.Queue = asyncio.Queue()

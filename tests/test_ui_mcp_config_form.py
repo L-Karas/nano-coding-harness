@@ -2,7 +2,7 @@
 sse / streamable_http 用 url + headers（每行 KEY=VALUE）；缺失必填项或非法行拒绝。"""
 import pytest
 
-from core.mcp.mcp_client import _validate_config
+from core.mcp.config import validate_config
 from core.tui.screens.mcp import _build_mcp_config
 
 
@@ -142,7 +142,7 @@ def test_malformed_header_lines_rejected_with_line_number():
 
 
 def test_built_payload_passes_mcp_validation():
-    """表单产物必须落在 _TRANSPORT_KEYS 允许的形状内（同 configure_mcp_server 的校验）。"""
+    """表单产物必须落在 TRANSPORT_CONFIG_KEYS 允许的形状内（同 configure_mcp_server 的校验）。"""
     for payload in (
             _build_mcp_config(
                 "fs",
@@ -168,4 +168,4 @@ def test_built_payload_passes_mcp_validation():
                 "https://x",
                 "",
             )):
-        _validate_config(payload)  # 不抛即通过
+        validate_config(payload)  # 不抛即通过

@@ -6,7 +6,7 @@ info 级（busy / 不可用 / 中断）由 fork / compact 测试覆盖。
 import asyncio
 
 import core.client as client_mod
-import core.mcp.mcp_client as mcp_client
+import core.mcp as mcp_pkg
 from core.tui.ui_textual import ChatApp
 from tests.support import chat_app
 
@@ -63,7 +63,7 @@ def test_open_mcp_failure_notifies_error(monkeypatch):
     def _boom():
         raise RuntimeError("broken")
 
-    monkeypatch.setattr(mcp_client, "get_mcp_server_list", _boom)
+    monkeypatch.setattr(mcp_pkg, "get_mcp_server_list", _boom)
     app._open_mcp()
 
     assert events == [("notice", "⚠️ MCP Servers", "broken", "error")], events

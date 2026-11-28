@@ -14,7 +14,7 @@ async def run(app, pilot) -> None:
 
     # /mcp：MCPServersScreen 列 server 名（● 绿色加粗）；Enter 再开 MCPToolsScreen 看该 server
     # 工具（行格式同 /skills）；Insert 弹表单配置窗；Delete 原地确认后删除；无 server 时开空窗（提示行含 Insert 入口），不弹通知
-    import core.mcp.mcp_client as _mcp_mod
+    import core.mcp as _mcp_mod
     _mcp_orig = _mcp_mod.get_mcp_server_list  # 打桩取数，不真连 server
     _mcp_servers = {
         "smoke-server-a": {"status": "connected", "tools": [
