@@ -19,8 +19,7 @@
 一个用 Python 3.13 + [Textual](https://textual.textualize.io/) 写的 coding agent harness：全屏 TUI 对话、
 流式工具调用、分层上下文压缩、后台任务、cron 调度与子代理。
 
-> 源码即文档：主体实现位于 `core/`，命令行入口在 `core/cli.py`（全局命令 `nh` / `nano-harness`），
-> 仓库根 `main.py` 是保持 dev 默认的薄壳，日志实现位于 `core/shared/logger.py`。
+> 源码即文档：主体实现位于 `core/`，文档在 `docs/`，示例在 `examples/`，测试在 `tests/`。
 
 ## 目录
 
@@ -38,25 +37,48 @@
 
 - **全屏 TUI**：卡片式聊天记录、流式思考/正文渲染、工具调用与结果（write / edit 的 diff 同卡展示），
   右栏展示 Todos、后台任务与子代理；
-- **工具系统**：文件读写编辑（`read_file` 支持 png/jpg/jpeg/gif/webp 本地图片，单图 ≤ 5 MB、超限自动缩小，
+- **工具系统**：文件读写编辑（`read_file` 支持 png/jpg/jpeg/gif/webp 本地图片，单图 ≤ 5 MB，超限自动等比缩小并重编码，缩不下来时报错；
   以及图片 URL；图片经 user 消息注入视觉模型）、shell（慢命令自动转后台）、glob / grep、clarify、MCP 工具合并；
-- **两层上下文压缩**：工具输出统一截断 + 历史摘要，阈值随当前模型动态解析；
-- **健壮性**：Esc 中断、按 provider 分类的错误退避重试、截断自动扩窗与续写恢复、会话逐条落盘；
+- **两层上下文压缩**：工具输出统一截断 + 历史摘要，压缩阈值随当前模型动态解析；
+- **健壮性**：Esc 中断、按 provider 分类的错误退避重试、截断自动增加最大输出长度与续写恢复、会话逐条落盘；
 - **子代理**：独立提示词与工具池，后台运行、最多 500 轮，只回传最终文本结论，右栏按 role 展示；
 - **可扩展**：`.nano-harness/.permissions.json` 权限规则（allow / ask / deny）+
-  `.nano-harness/extensions/` 外部扩展五个事件介入（`before_tool` 决定票与内置权限门）。
+  `.nano-harness/extensions/` 外部扩展五个事件介入，详见 [`docs/extensions.md`](docs/extensions.md)。
 
 ## 快速开始
 
 ### 前置依赖
 
-Python 3.13+ 与 [uv](https://docs.astral.sh/uv/)。未安装 uv 时：macOS / Linux
-`curl -LsSf https://astral.sh/uv/install.sh | sh`，Windows `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`。
+- **[uv](https://docs.astral.sh/uv/)**：唯一需要预装的运行依赖，未安装时按平台选一条命令执行：
+
+**macOS / Linux**
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+**Windows（PowerShell 或 CMD 均可）**
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+> 在 PowerShell 中且执行策略允许运行脚本时，可简写为 `irm https://astral.sh/uv/install.ps1 | iex`。
+
+安装脚本会写入用户 PATH（Windows 为 `%USERPROFILE%\.local\bin`，macOS / Linux 为 `~/.local/bin`）；
+请**重开终端**后验证：
+
+```bash
+uv --version
+```
+
+若提示 `uv: command not found`：macOS / Linux 续跑 `source $HOME/.local/bin/env`，或手动把
+`~/.local/bin` 加入 PATH；Windows 重新登录或重启终端使新 PATH 生效。
 
 ### 安装
 
 ```bash
-# 1. 从 GitHub 拉取源码
+# 1. 从 GitHub 拉取源码（需要 Git；没装 Git 就下载 ZIP 解压后跳过这步）
 git clone https://github.com/L-Karas/nano-coding-harness.git
 cd nano-coding-harness
 
@@ -68,24 +90,49 @@ uv sync
 uv tool install --editable .
 ```
 
-仓库目录名是 `nano-coding-harness`，安装后的包名与命令是 `nano-harness` / `nh`。
-editable 安装直接使用仓库代码，`git pull` 后改源码即时生效；依赖或版本号有变动时重装
-`uv tool install --editable . --force`（仓库内 `uv run` 开发则跑 `uv sync`），卸载 `uv tool uninstall nano-harness`。
+仓库目录名是 `nano-coding-harness`，安装后的包名与命令是 `nano-harness` / `nh`；
+editable 安装直接使用仓库代码，改源码即时生效。
 
 ### 运行
 
+先选运行模式。模式只决定 `.nano-harness/`（配置、会话、技能、任务、日志、扩展）放在哪里，
+不影响工作目录与工具沙箱：
+
+- **`prod`（生产模式，日常使用）**：数据目录是用户主目录下的 `~/.nano-harness/`，多项目**共用**一份配置；
+  项目目录保持干净，适合把 `nh` 当全局命令长期使用。
+- **`dev`（开发模式，改代码 / 做实验）**：数据目录是**启动时终端所在目录**下的 `.nano-harness/`
+  （即进程 cwd，不是仓库根目录；在仓库根启动才落在 `<仓库>/.nano-harness`）。配置随当前目录走、
+  与其他目录互不干扰，适合在仓库内改源码或并行试验多套配置。
+
+注意 `uv run` 不会切换目录：**先 `cd` 到仓库根再启动**，否则 dev 的 `.nano-harness/` 会落在你当时所在的子目录里。
+
 ```bash
-nh                 # 任意目录启动：默认 prod（~/.nano-harness）
-nh -dev            # 用当前目录的 .nano-harness（等价于 uv run main.py）
+nh                 # 任意目录启动：prod（~/.nano-harness）
+nh -dev            # dev：用当前终端目录的 .nano-harness（等价于 uv run main.py）
 nano-harness       # 长命令与 nh 完全等价
 
-uv run main.py               # 仓库内开发：dev（.nano-harness 在项目目录）
+uv run main.py               # 仓库内开发：dev（.nano-harness 在仓库根，需先 cd 到仓库根）
 uv run main.py --production  # prod：.nano-harness 在 home 目录（~/.nano-harness）
 ```
 
-首次启动会按模式自动创建 `.nano-harness/` 配置与数据目录（见[配置目录](#配置目录)）。
-全局命令默认 `prod`，配置集中到 `~/.nano-harness`，项目目录保持干净；`-dev` / `-prod` 可在任一入口覆盖（互斥）。
-模型未配置时界面可正常打开，先用 `/provider` 填 API Key，再 `/model` 选模型即可对话。
+首次启动会按所选模式自动创建上述目录（见[配置目录](#配置目录)）。模型未配置时界面可正常打开，
+先用 `/provider` 填 API Key，再 `/model` 选模型即可对话。
+
+### 更新与卸载
+
+```bash
+# 1. 拉取最新代码（editable 安装，改源码即时生效，无需重装）
+git pull
+
+# 2. 仅当依赖或版本号有变动时重装
+uv tool install --editable . --force
+
+# 卸载全局命令
+uv tool uninstall nano-harness
+
+# 仓库内用 uv run 开发时，同步依赖
+uv sync
+```
 
 ### 自检
 
@@ -117,16 +164,20 @@ uv run python -m core.tui.ui_textual --smoke  # TUI 无头冒烟自检（渲染/
 | 操作 | 说明 |
 | --- | --- |
 | `Enter` | 无候选时发送消息；有 `/` 指令候选时先补全再发送 |
-| `Shift+Enter` / `Ctrl+J` / `Ctrl+Enter` | 输入换行（`Tab` 不缩进，直接被吞掉） |
+| `Ctrl+J` | 输入换行（没有 `/` 或 `@` 候选时，`Tab` 不缩进，直接被吞掉） |
 | `/` | 弹出指令候选，`Tab`/`Enter` 补全，`↑`/`↓` 选择 |
+| `/skills` 窗口 `Enter` / 点击 | 直接调用选中技能 |
 | `/skills` 窗口 `Tab` | 把选中技能的调用信息填入输入栏（不发送），可继续写补充消息后一起发送 |
-| `/skills` 窗口 `Ctrl+E` | 启用/禁用选中技能；禁用项从系统提示词移除且 `load_skill` 拒绝，再次切换恢复 |
+| `/skills` 窗口 `Ctrl+E` | 启用/禁用选中技能；禁用后该技能从系统提示词移除、`load_skill` 也不再加载，此时 Enter / Tab / 点击只提示「已禁用」，再按一次 `Ctrl+E` 恢复 |
 | `/mcp` 窗口 `Ctrl+E` | 启用/禁用选中 server；禁用会断开连接并移除工具，配置保留，再次切换重连 |
-| `@` | 弹出项目文件候选（左列文件名 / 文件夹名，右列相对路径；补进输入，不发送） |
-| `Esc` | 收起候选；权限确认挂起时「拒绝」；否则中断当前回合或压缩 |
+| `@` | 行首或空格后输入 `@` 弹出项目文件候选，`Enter` / `Tab` / 点击补进输入栏（不发送） |
+| `Esc` | 收起候选；权限确认挂起时「拒绝」；否则中断当前回合 |
 | `Ctrl+C` | 不退出（有选中文本时复制）；退出用 `/exit` 或 `Ctrl+Q` |
 | `Ctrl+←` / `Ctrl+→` | 调宽信息栏（20%–40%）；折叠态 `Ctrl+←` 展开，`Ctrl+→` 收到底即折叠 |
 | 鼠标 | 多数弹窗列表单击行 = `Enter` 执行（注销窗点击仅选中）；聊天卡片、信息栏分区 / 条目可点击；运行中的后台任务 / 子代理条目行尾 `■` = 指名停止（句柄跨回合有效，见 [ADR-0009](docs/adr/0009-background-cancel.md)）；`/settings` 点开关 / 下拉选项即落盘、点输入框进入编辑态 |
+
+`Ctrl+J` 在所有终端都能换行；`Shift+Enter` / `Ctrl+Enter` 只有终端支持 kitty 键盘协议时才生效；
+不支持的终端会把这两个键当作 `Enter`，直接发送消息。
 
 ### 内置指令
 
@@ -148,11 +199,10 @@ uv run python -m core.tui.ui_textual --smoke  # TUI 无头冒烟自检（渲染/
 
 ## 配置目录
 
-运行模式决定 `.nano-harness/` 的位置：全局命令 `nh` 默认 `prod`（home，跨项目共享），
-`uv run main.py` 默认 `dev`（项目目录）；`-dev` / `-prod` 可覆盖。两种模式目录名一致，
-整棵目录树一起搬。工作目录 / 工具沙箱始终是当前项目，不随模式变化。首次启动由
-`core.bootstrap.bootstrap()` 自动创建（配置、会话、技能、任务、日志等，幂等且线程安全）。
-完整目录清单与模式规则见 [`docs/configuration.md`](docs/configuration.md)。
+`.nano-harness/` 的位置由运行模式决定（`prod` → `~/.nano-harness`，`dev` → 启动时终端当前目录下的
+`.nano-harness`，见[运行](#运行)）。两种模式目录名一致，整棵目录树一起搬；工作目录 / 工具沙箱始终是启动时的当前目录（cwd），
+不随模式变化。首次启动由 `core.bootstrap.bootstrap()` 自动创建（配置、会话、技能、任务、日志等，
+幂等且线程安全）。完整目录清单与模式规则见 [`docs/configuration.md`](docs/configuration.md)。
 
 ## 权限策略
 
@@ -171,7 +221,7 @@ path 正则与越界策略）表达 allow / ask / deny；外部扩展也能用 `
 
 | 路径 | 职责 |
 | --- | --- |
-| `core/cli.py`、`main.py` | CLI 入口与仓库内 dev 薄壳 |
+| `core/cli.py`、`main.py` | 命令行入口：`core/cli.py` 解析参数并启动 TUI；`main.py` 只把默认模式设为 dev 后转调它（`uv run main.py` 用） |
 | `core/agent_loop.py`、`agent_step.py`、`turn_runtime.py` | Agent 主循环、单步执行（模型调用 + 工具派发）、回合线程契约 |
 | `core/tui/` | Textual 界面：App 装配、卡片 / 流式渲染、指令与弹窗、右栏面板 |
 | `core/tools/` | 工具基类、注册表与 `ToolPool`，内置 / 扩展工具与视觉处理 |

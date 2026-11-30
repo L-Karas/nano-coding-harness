@@ -19,9 +19,8 @@ English | [简体中文](README.md)
 A coding agent harness built with Python 3.13 and [Textual](https://textual.textualize.io/): full-screen TUI
 chat, streaming tool calls, layered context compaction, background tasks, cron scheduling, and subagents.
 
-> The source code is the documentation: most of the implementation lives in `core/`, the CLI entry point is
-> `core/cli.py` (global commands `nh` / `nano-harness`), and `main.py` at the repository root is a thin wrapper
-> that keeps `dev` as the default mode; the logging implementation is in `core/shared/logger.py`.
+> The source code is the documentation: the main implementation lives in `core/`, docs in `docs/`,
+> examples in `examples/`, and tests in `tests/`.
 
 > The detailed documentation under [`docs/`](docs/) is currently available in Chinese only.
 
@@ -40,24 +39,46 @@ chat, streaming tool calls, layered context compaction, background tasks, cron s
 ## Core Features
 
 - **Full-screen TUI**: card-based chat log, streaming rendering of thinking and response text, tool calls and results (write / edit diffs are rendered in the same card), and a right-hand Information panel for Todos, Background Tasks, and Subagents;
-- **Tool system**: file read/write/edit (`read_file` supports local png/jpg/jpeg/gif/webp images — ≤ 5 MB each, with automatic downscaling when oversized — and image URLs; images reach vision models as user messages), shell (slow commands move to the background automatically), glob / grep, clarify, and MCP tools merged into the pool;
+- **Tool system**: file read/write/edit (`read_file` supports local png/jpg/jpeg/gif/webp images — ≤ 5 MB each; oversized images are scaled down and re-encoded — and image URLs; images reach vision models as user messages), shell (slow commands move to the background automatically), glob / grep, clarify, and MCP tools merged into the pool;
 - **Two-layer context compaction**: uniform truncation of tool output plus history summarization, with thresholds resolved dynamically for the current model;
 - **Robustness**: Esc interruption, provider-specific error classification and backoff retries, automatic max-token escalation and continuation prompts after truncation, and each session message persisted to disk immediately;
 - **Subagents**: their own prompts and tool pools; they run in the background for up to 500 rounds, return only the final text conclusion, and appear under their role label in the right-hand panel;
-- **Extensibility**: allow / ask / deny permission rules in `.nano-harness/.permissions.json`, plus external extensions under `.nano-harness/extensions/` that hook into five events; their deciding votes in `before_tool` are adjudicated by the built-in permission gate.
+- **Extensibility**: allow / ask / deny permission rules in `.nano-harness/.permissions.json`, plus external extensions under `.nano-harness/extensions/` that hook into five events; see [`docs/extensions.md`](docs/extensions.md).
 
 ## Quick Start
 
 ### Prerequisites
 
-Python 3.13+ and [uv](https://docs.astral.sh/uv/). If uv is missing, install it with
-`curl -LsSf https://astral.sh/uv/install.sh | sh` on macOS / Linux, or
-`powershell -c "irm https://astral.sh/uv/install.ps1 | iex"` on Windows.
+- **[uv](https://docs.astral.sh/uv/)**: the only runtime prerequisite you must install. If it is missing, run one command for your platform:
+
+**macOS / Linux**
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+**Windows (PowerShell or CMD)**
+
+```powershell
+powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+```
+
+> Inside PowerShell, when the execution policy allows scripts, the short form `irm https://astral.sh/uv/install.ps1 | iex` also works.
+
+The installer adds a user PATH entry (`%USERPROFILE%\.local\bin` on Windows, `~/.local/bin` on macOS / Linux);
+**restart the terminal**, then verify:
+
+```bash
+uv --version
+```
+
+If you see `uv: command not found`: on macOS / Linux run `source $HOME/.local/bin/env` or add
+`~/.local/bin` to PATH manually; on Windows sign out / restart the terminal so the new PATH applies.
 
 ### Install
 
 ```bash
-# 1. Clone the source from GitHub
+# 1. Clone the source from GitHub (needs Git; without it, download the ZIP and skip this step)
 git clone https://github.com/L-Karas/nano-coding-harness.git
 cd nano-coding-harness
 
@@ -70,27 +91,52 @@ uv tool install --editable .
 ```
 
 The repository directory is named `nano-coding-harness`, while the installed package and commands are
-`nano-harness` / `nh`. An editable install uses the repository code directly, so code changes take effect
-immediately (no reinstall is needed after `git pull`); reinstall with
-`uv tool install --editable . --force` when dependencies or the version number change (for in-repo
-`uv run` development, run `uv sync`), and uninstall with `uv tool uninstall nano-harness`.
+`nano-harness` / `nh`. An editable install uses the repository code directly, so source edits take effect
+immediately.
 
 ### Run
 
+Pick a run mode first. The mode only decides where `.nano-harness/` (config, sessions, skills, tasks, logs,
+extensions) lives; the working directory and tool sandbox are unaffected:
+
+- **`prod` (production, everyday use)**: data lives in `~/.nano-harness/` under your home directory, so all
+  projects **share one** configuration; project directories stay clean, which suits using `nh` as a global command.
+- **`dev` (development, source edits and experiments)**: data lives in `.nano-harness/` under **the directory
+  the terminal is in when you launch** (the process cwd, not the repository root — it only lands at
+  `<repo>/.nano-harness` when launched from the repo root). Configuration follows that directory and **does not
+  leak** into others, which suits editing the source in the repo or trying several configurations in parallel.
+
+Note that `uv run` does not change directory: **`cd` to the repo root before launching**, otherwise dev mode
+puts `.nano-harness/` in whatever subdirectory you were in.
+
 ```bash
-nh                 # Start from any directory: prod by default (~/.nano-harness)
-nh -dev            # Use .nano-harness in the current directory (same as uv run main.py)
+nh                 # Start from any directory: prod (~/.nano-harness)
+nh -dev            # dev: use .nano-harness in the terminal's current directory (same as uv run main.py)
 nano-harness       # Long command, fully equivalent to nh
 
-uv run main.py               # In-repo development: dev (.nano-harness lives in the project directory)
+uv run main.py               # In-repo development: dev (.nano-harness at the repo root; cd there first)
 uv run main.py --production  # prod: .nano-harness lives in the home directory (~/.nano-harness)
 ```
 
-On first launch the harness creates the `.nano-harness/` config and data directory for the current mode
-(see [Configuration Directory](#configuration-directory)). The global command defaults to `prod`, keeping
-configuration under `~/.nano-harness` and project directories clean; `-dev` / `-prod` can override the mode
-at any entry point (mutually exclusive). The UI opens normally even with no model configured: enter an API
-Key with `/provider`, pick a model with `/model`, and start chatting.
+On first launch the harness creates those directories for the selected mode (see
+[Configuration Directory](#configuration-directory)). The UI opens normally even with no model configured:
+enter an API Key with `/provider`, pick a model with `/model`, and start chatting.
+
+### Update and Uninstall
+
+```bash
+# 1. Pull the latest code (editable install: source edits are live, no reinstall needed)
+git pull
+
+# 2. Reinstall only when dependencies or the version number changed
+uv tool install --editable . --force
+
+# Remove the global commands
+uv tool uninstall nano-harness
+
+# For in-repo `uv run` development, sync dependencies
+uv sync
+```
 
 ### Self-check
 
@@ -124,16 +170,20 @@ see [`docs/tui.md`](docs/tui.md).
 | Action | Description |
 | --- | --- |
 | `Enter` | Send the message when no candidates are shown; with `/` command candidates shown, complete the selection first, then send |
-| `Shift+Enter` / `Ctrl+J` / `Ctrl+Enter` | Insert a newline (`Tab` does not indent; it is ignored) |
+| `Ctrl+J` | Insert a newline (with no `/` or `@` candidates, `Tab` does not indent and is ignored) |
 | `/` | Show command candidates; `Tab`/`Enter` complete the selection, `↑`/`↓` moves through candidates |
+| `Enter` / click in the `/skills` window | Invoke the selected skill directly |
 | `Tab` in the `/skills` window | Fill the selected skill's invocation into the input bar (without sending), so you can add a follow-up message and send both together |
-| `Ctrl+E` in the `/skills` window | Enable/disable the selected skill; disabled skills are removed from the system prompt and rejected by `load_skill`; toggling again restores them |
+| `Ctrl+E` in the `/skills` window | Enable/disable the selected skill; while disabled it is dropped from the system prompt and not loaded by `load_skill`, so Enter / Tab / click only show a "disabled" notice; press `Ctrl+E` again to restore it |
 | `Ctrl+E` in the `/mcp` window | Enable/disable the selected server; disabling disconnects it and removes its tools while keeping the config; toggling again reconnects |
-| `@` | Show project file candidates (file/folder names in the left column, relative paths in the right); fills the input without sending |
-| `Esc` | Dismiss candidates; deny the pending permission request; otherwise interrupt the current turn or an in-progress compaction |
+| `@` | Typing `@` at line start or after a space shows project file candidates; `Enter` / `Tab` / click fills the picked path into the input without sending |
+| `Esc` | Dismiss candidates; deny the pending permission request; otherwise interrupt the current turn |
 | `Ctrl+C` | Does not exit (copies text when there is a selection); use `/exit` or `Ctrl+Q` to exit |
 | `Ctrl+←` / `Ctrl+→` | Widen/narrow the Information panel (20%–40%); when collapsed, `Ctrl+←` expands it, and `Ctrl+→` at the narrowest width collapses it |
 | Mouse | In most dialog lists, clicking a row is the same as `Enter` (in the unregister dialog a click only selects); chat cards and Information panel sections/entries are clickable; a `■` at the end of a running Background Tasks / Subagents row stops that specific item (handles remain valid across turns, see [ADR-0009](docs/adr/0009-background-cancel.md)); in `/settings`, clicking a toggle or dropdown option persists the change immediately, and clicking an input enters edit mode |
+
+`Ctrl+J` inserts a newline in every terminal; `Shift+Enter` / `Ctrl+Enter` only work in terminals that support the
+kitty keyboard protocol; terminals without it treat both keys as `Enter` and send the message.
 
 ### Built-in Commands
 
@@ -155,11 +205,10 @@ see [`docs/tui.md`](docs/tui.md).
 
 ## Configuration Directory
 
-The run mode determines where `.nano-harness/` lives: the global `nh` command defaults to `prod` (home
-directory, shared across projects), while `uv run main.py` defaults to `dev` (the project directory);
-`-dev` / `-prod` override this. Both modes use the same directory name, so the entire tree can be moved
-as a unit. The working directory / tool sandbox is always the current project and never changes with
-the mode. On first launch, `core.bootstrap.bootstrap()` creates the directory automatically (config,
+The location of `.nano-harness/` follows the run mode (`prod` → `~/.nano-harness`, `dev` → `.nano-harness`
+under the terminal's current directory at launch; see [Run](#run)). Both modes use the same directory name, so the entire tree can
+be moved as a unit; the working directory / tool sandbox is always the launch directory (cwd) and never changes
+with the mode. On first launch, `core.bootstrap.bootstrap()` creates the directory automatically (config,
 sessions, skills, tasks, logs, and more; idempotent and thread-safe). For the full directory listing and
 mode rules, see [`docs/configuration.md`](docs/configuration.md).
 
@@ -183,7 +232,7 @@ troubleshooting, see [`docs/extensions.md`](docs/extensions.md).
 
 | Path | Responsibility |
 | --- | --- |
-| `core/cli.py`, `main.py` | CLI entry point and the thin in-repo `dev` wrapper |
+| `core/cli.py`, `main.py` | CLI entry: `core/cli.py` parses args and starts the TUI; `main.py` only calls it with `dev` as the default mode (`uv run main.py`) |
 | `core/agent_loop.py`, `agent_step.py`, `turn_runtime.py` | Agent main loop, a single step (model call + tool dispatch), and the turn thread contract |
 | `core/tui/` | Textual UI: app wiring, card / streaming rendering, commands and dialogs, Information panel |
 | `core/tools/` | Tool base classes, registry, and `ToolPool`; built-in / extra tools and vision handling |
