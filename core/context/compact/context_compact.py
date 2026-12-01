@@ -1,13 +1,11 @@
-"""
-Context Compaction
+"""上下文压缩：两层预算管线。
 
-# Compaction is layered: first shrink oversized tool results, then trim old
-# message ranges, and call the model for a summary only when the context is
-# still over the trigger threshold. Manual /compact (auto_compact=False) skips
-# the threshold check and always summarizes.
+- 第一层（`truncate_large_tool_outputs`）：工具输出超限时截断 + 全文落盘。正常路径已在 step
+  收尾段定型（`core.context.tool_output`），这里只兜底旧会话 / 中途退出留下的未定型消息；
+- 第二层（`compact_history`）：历史估算 token 超过有效阈值时按 turn 切分，其余交给模型摘要；
+  手动 `/compact`（`auto_compact=False`）跳过阈值判断，直接做全量摘要。
 """
 import inspect
-import uuid
 from collections.abc import Callable
 from functools import wraps
 from typing import Any
@@ -17,18 +15,13 @@ from core.client import (
     model_supports_vision,
     shared_model_client,
 )
-from core.config import PATHS, CONFIGMANAGER
+from core.config import CONFIGMANAGER
 from core.context import to_llm_messages
 from core.context.message import Message, message_get, message_set
+from core.context.tool_output import bound_tool_output
 from core.context.token import estimate_size
-from core.context.truncate import truncate_tool_output
 from core.shared.logger import get_logger
-from core.template import (
-    PERSIST_TOOL_MESSAGE_PREFIX,
-    PERSIST_TOOL_MESSAGE_SUFFIX,
-    PERSIST_TOOL_MESSAGE_TEMPLATE,
-    SUMMARY_PROMPT_TEMPLATE,
-)
+from core.template import SUMMARY_PROMPT_TEMPLATE
 
 _LOGGER = get_logger(__name__)
 
@@ -72,21 +65,6 @@ def log_compact_step(func: Callable) -> Callable:
     return sync_wrapper
 
 
-READ_FILE_TOOL_NAME = "read_file"
-
-
-def _is_persisted_output(content: str) -> bool:
-    """判断工具输出是否已被 <persisted-output> 包裹。
-
-    Args:
-        content: 工具消息正文。
-
-    Returns:
-        是否为已落盘的包裹文本。
-    """
-    return content.startswith(PERSIST_TOOL_MESSAGE_PREFIX) and content.endswith(PERSIST_TOOL_MESSAGE_SUFFIX)
-
-
 def _tool_names_by_call_id(messages: list) -> dict[str, str]:
     """assistant.tool_calls → {tool_call_id: 工具名}；工具结果消息本身不带工具名字段。
 
@@ -106,31 +84,11 @@ def _tool_names_by_call_id(messages: list) -> dict[str, str]:
     return names
 
 
-def persist_tool_output(tool_call_id: str, full_output: str, preview: str) -> str:
-    """全文落盘并返回内联替换文本（保存路径 + 预览）；已是 persisted 包裹时原样返回。
-
-    preview 由调用方传入（调用方已按上限截断），保证内联正文有界。
-
-    Args:
-        tool_call_id: 对应的工具调用 id；为空时生成随机文件名。
-        full_output: 工具输出全文。
-        preview: 内联展示的截断预览。
-
-    Returns:
-        可直接作为工具消息正文的 persisted 包裹文本。
-    """
-    if _is_persisted_output(full_output):
-        return full_output
-
-    path = PATHS.TOOL_RESULTS_DIR / (f"{tool_call_id}.text" if tool_call_id else f"call-{uuid.uuid4().hex[:8]}.text")
-    if not path.exists():
-        path.write_text(full_output, encoding="utf-8")
-
-    return PERSIST_TOOL_MESSAGE_TEMPLATE.format(path=path, preview=preview)
-
-
 def truncate_large_tool_outputs(messages: list) -> list:
-    """按 read 的行数 / 字节上限截断所有工具消息（原地修改并返回）。
+    """按 read 的行数 / 字节上限定型所有工具消息（原地修改并返回）。
+
+    正常路径上工具结果已在 step 收尾段定型（`core.context.tool_output.bound_tool_output`）；
+    这里只兜底旧会话 / 中途退出留下的未定型消息，已定型的消息原样跳过。
 
     - read_file 输出已在工具侧截断并自带 offset 续读提示，不落盘、不二次截断；
     - 其余工具超限时全文落盘，正文回填 <persisted-output>（截断预览 + 保存路径），
@@ -146,19 +104,11 @@ def truncate_large_tool_outputs(messages: list) -> list:
     for message in messages:
         if message_get(message, "role", "") != "tool":
             continue
+        tool_call_id = message_get(message, "tool_call_id", "")
         content = message_get(message, "content", "")
-        if _is_persisted_output(content):
-            continue
-        if tool_names.get(message_get(message, "tool_call_id", "")) == READ_FILE_TOOL_NAME:
-            continue
-        truncated_output, was_truncated = truncate_tool_output(content)
-        if was_truncated:
-            message_set(
-                message, "content", persist_tool_output(
-                    message_get(message, "tool_call_id", ""), content,
-                    preview=truncated_output
-                )
-            )
+        bounded_output = bound_tool_output(tool_call_id, tool_names.get(tool_call_id, ""), content)
+        if bounded_output != content:
+            message_set(message, "content", bounded_output)
 
     return messages
 

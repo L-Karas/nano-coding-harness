@@ -28,8 +28,9 @@
 | `core/tools/ripgrep.py` | rg 子进程封装：可用性探测、UTF-8 有损解码、取消清理；glob / grep 共用 |
 | `core/tools/file_walk.py` | rg 语义的候选文件枚举（隐藏 / `.gitignore` / 符号链接）；glob / grep 共用 |
 | `core/tools/vision.py` | 图片读取的视觉处理：MIME 判定、5 MB 上限与超限等比缩小、视觉能力门控与图片附件结果；read 工具与其他想随结果带回图片的工具共用 |
-| `core/context/compact/context_compact.py` | 两层上下文压缩（工具结果截断 / 历史摘要）与 token 估算 |
-| `core/context/truncate.py` | 工具输出截断（2000 行 / 50KB 双上限），read 工具与上下文压缩共用 |
+| `core/context/compact/context_compact.py` | 上下文预算管线（工具结果兜底截断 / 历史摘要）与 token 估算 |
+| `core/context/tool_output.py` | 工具输出定型：超限截断 + 全文落盘；step 收尾段与预算管线共用（ADR-0017） |
+| `core/context/truncate.py` | 工具输出截断（2000 行 / 50KB 双上限），read 工具与工具输出定型共用 |
 | `core/background_task.py` | 慢工具转后台执行，结果回流注入 |
 | `core/cron_scheduler.py` | 5 段式 cron 解析、队列、持久化 |
 | `core/extension/` | 外部扩展系统（事件、阶段、决定票）与内置扩展（权限门、观察者） |
@@ -53,7 +54,7 @@
 3. 重建工具池（内置 + MCP），把预算后的 history 交给 `run_agent_step()`；
 4. step 内部：构造请求视图（system + history 裁剪）→ 扩展 `before_llm` → 流式请求（重试 + 渲染思考/正文/usage）
    → 扩展 `after_llm` → 按 `parallel_safe` 声明分组派发工具（组内 `asyncio.gather` 并发，未声明工具作为屏障自成一组；
-   每组：扩展 `before_tool`（参数改写 + 决定票）→ 内置权限门（gate）→ 慢工具转后台（命中时先预检工具名 / 参数，失败直接定型错误）→ 并发执行 → 扩展 `after_tool`（所有结局，含中断 / 拦截 / 预检失败 / 后台占位）→ 渲染结果（write / edit 的 diff 与结果同卡））；
+   每组：扩展 `before_tool`（参数改写 + 决定票）→ 内置权限门（gate）→ 慢工具转后台（命中时先预检工具名 / 参数，失败直接定型错误）→ 并发执行 → 扩展 `after_tool`（所有结局，含中断 / 拦截 / 预检失败 / 后台占位）→ 工具结果定型（超限截断 + 全文落盘，渲染与消息用同一份正文）→ 渲染结果（write / edit 的 diff 与结果同卡））；
    结果写回会话后进入下一轮。工具回报的图片由 step 汇总为一条 user 注入消息（路径列表 + `image_url` parts），
    位于所有 tool 消息之后；非视觉模型不附加图片。工具结局统一为 `ToolResult`（内容 +
    失败 / 取消标志），失败一律来自异常，字符串只在写消息 / 渲染的边界呈现；
@@ -80,7 +81,8 @@ length 时延迟执行工具）经 `StepPolicy` 显式化（见 ADR-0003）。
 
 `prepare_messages()` 每轮按顺序执行，只有最后一层会调用模型：
 
-1. `truncate_large_tool_outputs`：所有工具消息统一按 read 的行数 / 字节上限
+1. `truncate_large_tool_outputs`：兜底旧会话 / 中途退出留下的未定型工具消息（正常路径已在
+   step 收尾段定型，见 `core/context/tool_output.py`）。未定型消息统一按 read 的行数 / 字节上限
    （2000 行 / 50KB，`core/context/truncate.py`）截断。`read_file` 输出已在工具侧截断并自带
    offset 续读提示，不落盘也不二次截断；其余工具超限时全文落盘到
    `.nano-harness/.task_outputs/tool_results/`，正文替换为「截断内容 + `<saved-path>`」的

@@ -1,8 +1,11 @@
 # 上下文压缩（两层预算管线）
 
-每次模型调用前，历史消息都要经过「工具输出截断 → 触发式摘要」两层预算管线，尽量保证
+每次模型调用前，历史消息都要经过「工具输出兜底截断 → 触发式摘要」两层预算管线，尽量保证
 单次请求的 `输入 + 输出 < 当前模型上下文`。入口是 `core/context/compact/context_compact.py`
 的 `prepare_messages`；只有第二层会调用模型。
+
+工具结果本身在 **step 收尾段**就已定型（超限截断 + 全文落盘，见第 3 节），渲染、会话与模型输入
+拿到的是同一份正文；预算管线的第一层只兜底旧会话 / 中途退出留下的未定型消息。
 
 ## 1. 概览
 
@@ -14,7 +17,7 @@ SESSION_MANAGER.load_messages()
         ▼
 prepare_messages(messages, ctx, client=?)
         │
-        ├─ 1. truncate_large_tool_outputs(messages)   ← 总是执行，不调用模型
+        ├─ 1. truncate_large_tool_outputs(messages)   ← 总是执行，不调用模型（兜底旧历史）
         │
         └─ 2. auto_compact ? compact_history(...)     ← 超阈值才调用模型做摘要
                  │
@@ -22,6 +25,8 @@ prepare_messages(messages, ctx, client=?)
 ```
 
 - 第一层原地修改、无模型调用；第二层在估算 token 超阈值时才做摘要。
+- 正常路径上工具结果已在 step 收尾段定型（见第 3 节），第一层只处理旧会话 / 中途退出留下的
+  未定型消息（幂等）。
 - 手动 `/compact` 不经过 `prepare_messages`，且用 `auto_compact=False` 跳过阈值判断，直接做全量摘要。
 - `auto_compact=false` 时只做第一层：超长历史交给 API 报 context 超限，切模型后尤其要注意。
 - 主 agent 回合在 `prepare_messages` 后把结果写回会话（`core/agent_loop.py`）；
@@ -70,22 +75,29 @@ prepare_messages(messages, ctx, client=?)
 - `auto_compact=false` 时没有这层兜底，只能等 API 报 context 超限。
 - 触发判断用的估算只覆盖历史消息，不含 system prompt 与 tools schema（见 4.2）。
 
-## 3. 第一层：工具输出截断
+## 3. 第一层：工具输出定型（step 收尾段 + prepare 兜底）
 
-`truncate_large_tool_outputs(messages)`（总是执行，原地修改并返回）：
+`core/context/tool_output.py` 的 `bound_tool_output(tool_call_id, tool_name, content)` 是唯一实现：
 
-- 只处理 `role == "tool"` 的消息；工具名从 assistant 的 `tool_calls` 映射得到
-  （工具结果消息自身不带工具名），查不到的孤儿 `tool_call_id` 视为非 `read`。
+- 已是 `<persisted-output>` 包裹的正文原样返回（幂等，不二次包裹）。
 - `read_file` 的输出已在工具侧按同一上限截断，并自带 offset 续读提示 → 跳过，不落盘、不二次截断。
 - 其余工具经 `truncate_tool_output` 按**行数 2000 / 字节 50KB 双上限**截断，任一先到即停，
   停处附 `[Truncated: … offset=N]` 续读提示（`core/context/truncate.py`）。
 - 一旦截断：全文落盘到 `.nano-harness/.task_outputs/tool_results/<tool_call_id>.text`
-  （无 id 时用随机文件名），正文替换为 `<persisted-output>` 包裹：
+  （无 id 时用随机文件名；文件已存在时保留原内容），正文替换为 `<persisted-output>` 包裹：
   `<saved-path>` + `<content-preview>`（有界预览）。需要全文时用
   `read_file <saved-path> offset=N` 续读。
-- 已是 `<persisted-output>` 的消息直接跳过（幂等）；未超限的输出原样保留，没有内联预算。
+- 未超限的输出原样返回，没有内联预算。
 
-模板与常量见 `core/template/message_template.py`。
+调用点有两处，共用同一函数：
+
+1. `core/agent_step.py` 收尾段（正常路径）：`after_tool` 之后、渲染与写消息之前定型，返回值同时交给
+   `renderer.on_tool_result` 与 `_tool_message` —— 屏幕、会话与模型输入是同一份文本，落盘文件当场存在。
+2. `truncate_large_tool_outputs(messages)`（兜底）：`prepare_messages` 每轮调用，`role == "tool"` 的
+   消息逐条过同一函数；工具名从 assistant 的 `tool_calls` 映射得到（工具结果消息自身不带工具名），
+   查不到的孤儿 `tool_call_id` 视为非 `read`。它只覆盖旧会话 / 中途退出留下的未定型消息。
+
+模板与常量见 `core/template/message_template.py`；决策背景见 [ADR-0017](adr/0017-tool-output-finalized-in-step.md)。
 
 ## 4. 第二层：触发式摘要
 
@@ -145,6 +157,9 @@ prepare_messages(messages, ctx, client=?)
 UI 入口在 `core/tui/commands.py`（`_run_compact` / `_compact_worker`），runtime 在
 `core/agent_loop.py`（`AgentRuntime.compact`）。
 
+工具结果的截断 / 落盘不在上表：正常路径发生在 step 收尾段（`core/agent_step.py`），上表只覆盖
+预算管线入口。
+
 ## 6. 配置
 
 `.nano-harness/.settings.json` 由 `/settings` 写入，加载时直接交给 `AgentConfig` 校验。
@@ -164,7 +179,8 @@ UI 入口在 `core/tui/commands.py`（`_run_compact` / `_compact_worker`），ru
 
 ## 8. 相关文件
 
-- `core/context/compact/context_compact.py`：两层管线、切分、摘要生成、工具结果落盘；
+- `core/context/tool_output.py`：工具输出定型（截断 + 全文落盘），step 收尾段与预算管线共用；
+- `core/context/compact/context_compact.py`：预算管线（工具结果兜底截断 / 切分 / 摘要生成）；
 - `core/context/compact/__init__.py`：导出 `truncate_large_tool_outputs` / `compact_history` / `prepare_messages`；
 - `core/context/token.py`：token 估算；
 - `core/context/truncate.py`：行数 / 字节截断；

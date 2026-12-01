@@ -1,11 +1,11 @@
-"""上下文压缩中的工具结果落盘与统一截断：read 不落盘，其余工具超限落盘全文并回填预览。"""
+"""工具输出定型：read 不落盘，其余工具超限时全文落盘并回填预览；prepare_messages 以此为兜底。"""
 import re
 
 import pytest
 
-import core.context.compact.context_compact as compact_mod
 import core.config as config
 from core.context.compact import truncate_large_tool_outputs
+from core.context.tool_output import bound_tool_output, persist_tool_output
 from core.context.truncate import truncate_tool_output
 from core.template import PERSIST_TOOL_MESSAGE_PREFIX, PERSIST_TOOL_MESSAGE_SUFFIX
 from core.tools.base_tools.read import ReadFile
@@ -19,7 +19,7 @@ def tool_results_dir(tmp_path, monkeypatch):
 
 
 def test_persist_tool_output_writes_full_text_and_uses_given_preview(tool_results_dir):
-    inline = compact_mod.persist_tool_output("call_preview", "full-content", preview="short")
+    inline = persist_tool_output("call_preview", "full-content", preview="short")
     assert (tool_results_dir / "call_preview.text").read_text(encoding="utf-8") == "full-content"
     assert "<content-preview>short</content-preview>" in inline
     assert "<saved-path>" in inline
@@ -27,7 +27,7 @@ def test_persist_tool_output_writes_full_text_and_uses_given_preview(tool_result
 
 def test_persist_tool_output_persists_small_output_when_caller_asks(tool_results_dir):
     """落盘与否由调用方（是否截断）决定，没有内嵌阈值。"""
-    inline = compact_mod.persist_tool_output("call_tiny", "tiny", preview="tiny")
+    inline = persist_tool_output("call_tiny", "tiny", preview="tiny")
     assert (tool_results_dir / "call_tiny.text").read_text(encoding="utf-8") == "tiny"
     assert inline.startswith(PERSIST_TOOL_MESSAGE_PREFIX)
     assert inline.endswith(PERSIST_TOOL_MESSAGE_SUFFIX)
@@ -36,12 +36,12 @@ def test_persist_tool_output_persists_small_output_when_caller_asks(tool_results
 def test_persist_tool_output_requires_explicit_preview(tool_results_dir):
     """预览必须由调用方传入，避免回退到无边界的全文内联。"""
     with pytest.raises(TypeError):
-        compact_mod.persist_tool_output("call_no_preview", "full")
+        persist_tool_output("call_no_preview", "full")
 
 
 def test_persist_tool_output_is_idempotent(tool_results_dir):
-    first = compact_mod.persist_tool_output("call_once", "data", preview="p")
-    second = compact_mod.persist_tool_output("call_once", first, preview="ignored")
+    first = persist_tool_output("call_once", "data", preview="p")
+    second = persist_tool_output("call_once", first, preview="ignored")
     assert second == first
     assert (tool_results_dir / "call_once.text").read_text(encoding="utf-8") == "data"
     assert len(list(tool_results_dir.iterdir())) == 1
@@ -50,6 +50,16 @@ def test_persist_tool_output_is_idempotent(tool_results_dir):
 def _large_text(lines: int = 800) -> str:
     """约 80KB 的文本：超过 50KB 字节上限，但不足 2000 行。"""
     return "\n".join(f"line-{i:04d}-{'x' * 90}" for i in range(lines))
+
+
+def test_bound_tool_output_returns_wrapper_and_read_output_as_is(tool_results_dir):
+    """共享入口自身的幂等 / 豁免：已包裹不再包，read 输出永不落盘。"""
+    wrapper = persist_tool_output("call_wrap", "data", preview="p")
+    assert bound_tool_output("call_wrap", "terminal", wrapper) == wrapper
+
+    read_output = _large_text()
+    assert bound_tool_output("call_read", "read_file", read_output) == read_output
+    assert len(list(tool_results_dir.iterdir())) == 1, "只有 wrapper 那一个落盘文件"
 
 
 def _messages(tool_name: str, tool_call_id: str, content: str) -> list[dict]:

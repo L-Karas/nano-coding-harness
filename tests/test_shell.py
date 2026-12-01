@@ -204,7 +204,7 @@ def test_run_terminal_async_uses_shared_shell_invocation(monkeypatch):
 
 
 def test_run_terminal_async_returns_full_output(monkeypatch):
-    """工具不截断输出：上下文截断统一由 prepare_messages 处理。"""
+    """工具不截断输出：超限结果由 step 收尾段统一截断落盘（prepare_messages 只兜底旧历史）。"""
     import core.tools.base_tools.terminal as terminal
 
     class _Process:
@@ -242,7 +242,7 @@ def test_run_terminal_async_nonzero_exit_raises_with_output(monkeypatch):
 
 
 def test_run_terminal_sync_returns_full_output(monkeypatch):
-    """工具不截断输出：上下文截断统一由 prepare_messages 处理。"""
+    """工具不截断输出：超限结果由 step 收尾段统一截断落盘（prepare_messages 只兜底旧历史）。"""
     import core.tools.base_tools.terminal as terminal
 
     class _Completed:

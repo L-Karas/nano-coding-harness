@@ -15,6 +15,7 @@ from openai.types.chat import ChatCompletionMessageToolCall
 from core.background_task import should_run_background, start_background_task
 from core.client import ModelClient, model_supports_vision
 from core.context import to_llm_messages
+from core.context.tool_output import bound_tool_output
 from core.extension import (
     AfterLLMContext,
     AfterToolContext,
@@ -446,6 +447,9 @@ async def _run_tools(
                 await dispatch("after_tool", result_ctx, include_external=policy.use_extensions)
                 output = result_ctx.result
                 injected.extend(result_ctx.inject_messages)
+
+                # 定型：超限截断 + 全文落盘；同一份正文交给渲染与消息，屏幕所见即模型输入
+                output = bound_tool_output(item.tool_call_id, item.tool_name, output)
 
                 # 结果按调用 id 交回渲染槽：并进该调用已建好的卡片（含 write / edit 的 diff）
                 renderer.on_tool_result(item.tool_call_id, output, is_error,
