@@ -6,20 +6,29 @@ from pydantic import BaseModel
 
 
 def _to_text(data: bytes) -> str:
-    """解码工具输出：优先 UTF-8，失败时回退本机 locale 编码。
+    """解码工具输出：逐行优先 UTF-8，失败时回退本机 locale 编码。
+
+    一份输出常混编码（shell 内建的 UTF-8 + 子进程的本机代码页），整块二选一会把后者解成
+    U+FFFD，所以逐行判定。
 
     Args:
         data: 原始字节。
 
     Returns:
-        解码后的文本；全部编码失败时按 UTF-8 有损解码。
+        解码后的文本；单行全部编码失败时按 UTF-8 有损解码。
     """
-    for enc in ("utf-8", locale.getpreferredencoding()):
-        try:
-            return data.decode(enc)
-        except (UnicodeDecodeError, LookupError):
-            pass
-    return data.decode("utf-8", errors="replace")
+    encodings = ("utf-8", locale.getpreferredencoding())
+    out = []
+    for line in data.splitlines(keepends=True):
+        for enc in encodings:
+            try:
+                out.append(line.decode(enc))
+                break
+            except (UnicodeDecodeError, LookupError):
+                continue
+        else:
+            out.append(line.decode("utf-8", errors="replace"))
+    return "".join(out)
 
 
 def _inline_refs(schema: dict, defs: dict) -> dict:
