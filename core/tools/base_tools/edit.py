@@ -60,7 +60,10 @@ class EditFile(BaseTool):
 
         first = text.find(old)
         if first < 0:
-            raise ValueError(f"old_text not found in {self.path}")
+            raise ValueError(
+                f"old_text not found in {self.path}; "
+                "old_text must match all characters exactly, including whitespace."
+            )
         second = text.find(old, first + 1)  # +1 而非 +len：重叠匹配同样算多义
         if second >= 0:
             first_line = text.count("\n", 0, first) + 1

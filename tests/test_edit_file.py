@@ -46,6 +46,7 @@ def test_old_text_not_found(tmp_path):
         result = call(tmp_path, path="a.txt", old_text="missing", new_text="x")
         assert result.is_error
         assert "old_text not found in a.txt" in result.content
+        assert "must match all characters exactly, including whitespace" in result.content
     assert target.read_text(encoding="utf-8") == "hello\n"
 
 
