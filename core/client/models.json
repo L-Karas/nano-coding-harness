@@ -378,6 +378,19 @@
   "MiniMax": {
     "base_url": "https://api.minimax.cn/v1/chat/completions",
     "model_list": {
+      "MiniMax-M4": {
+        "vision": true,
+        "thinking": true,
+        "thinking_level_map": {
+          "minimal": "low",
+          "low": "medium",
+          "medium": "high",
+          "high": "xhigh",
+          "max": "max"
+        },
+        "context_length": 1000000,
+        "max_output": 262144
+      },
       "MiniMax-M3.1-Flash": {
         "vision": true,
         "thinking": true,
@@ -448,6 +461,19 @@
   "MiniMax Token Plan": {
     "base_url": "https://api.minimax.cn/v1",
     "model_list": {
+      "MiniMax-M4": {
+        "vision": true,
+        "thinking": true,
+        "thinking_level_map": {
+          "minimal": "low",
+          "low": "medium",
+          "medium": "high",
+          "high": "xhigh",
+          "max": "max"
+        },
+        "context_length": 1000000,
+        "max_output": 262144
+      },
       "MiniMax-M3.1-Flash": {
         "vision": true,
         "thinking": true,
