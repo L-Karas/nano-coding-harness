@@ -333,4 +333,4 @@ def run_cancel_cron(job_id: str) -> str:
 def start_cron_scheduler() -> None:
     """加载持久化任务并启动调度线程；由 core.bootstrap 在启动时调用。"""
     load_durable_jobs()
-    threading.Thread(target=cron_scheduler_loop, daemon=True).start()
+    threading.Thread(target=cron_scheduler_loop, name="cron-scheduler", daemon=True).start()
