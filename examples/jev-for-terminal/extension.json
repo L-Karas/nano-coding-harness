@@ -1,4 +1,7 @@
 {
-  "enabled": false,
-  "description": "Uses Jev to assess terminal command risk and returns allow, ask, or deny."
+    "enabled": false,
+    "description": "Uses Jev to assess terminal command risk and returns allow, ask, or deny.",
+    "api_url": "https://api.typesafe.ai/v1/systemone",
+    "api_key_env": "TYPESAFE_API_KEY",
+    "model": "jev-latest"
 }

@@ -1,4 +1,7 @@
 {
-  "enabled": true,
-  "description": "Uses Jev to re-rank web_search results by relevance and limit them to the requested count."
+    "enabled": true,
+    "description": "Uses Jev to re-rank web_search results by relevance and limit them to the requested count.",
+    "api_url": "https://api.typesafe.ai/v1/systemone",
+    "api_key_env": "TYPESAFE_API_KEY",
+    "model": "jev-latest"
 }

@@ -425,7 +425,7 @@ def _mark(ctx, tag):
 - 清单在加载前已通过 JSON 解析（`enabled` 只决定是否派发，不阻止进入 `register`）；读取时仍建议用默认值兜底，或让异常冒泡使整个扩展作废。
 - 加载器不校验自定义字段：类型、必填项与取值范围由扩展自己校验。
 - 自定义配置在 `register` 时读取一次，修改后**需要重启进程**；`enabled` 可由 `/extensions` 的 `Ctrl+E` 热切换。
-- 敏感信息优先用环境变量（现有 `jev-for-*` 示例使用 `TYPESAFE_API_KEY`）；`.nano-harness/extensions/` 已被 `.gitignore` 忽略，但仍不要把密钥写进准备分享或提交的扩展目录。
+- 密钥二选一，**清单里的 `api_key` 优先于环境变量**：`jev-for-*` 示例把接入不同提供方要改的三项写成自定义字段 `api_url` / `api_key_env` / `model`（默认即 TypeSafe 官方端点、`TYPESAFE_API_KEY`、`jev-latest`），并额外支持可选的 `api_key` 字段——写了就直接用它（明文值，`/extensions` 的 `Ctrl+E` 写回清单时会原样保留），没写才回退到 `api_key_env` 指向的环境变量（或 `.env`）。`.nano-harness/extensions/` 已被 `.gitignore` 忽略，但清单里的 `api_key` 是明文密钥，准备分享或提交扩展目录前请清掉。
 
 ## 6. 排错
 
@@ -510,9 +510,12 @@ def test_blocks_rm_commands():
 - 权限门与决定票：[`permissions.md`](permissions.md)
 - 实现源码：[`core/extension/`](../core/extension/)（`api.py`、`context.py`、`events.py`、`dispatcher.py`、`host.py`、`loader.py`、`protocol.py`、`registry.py`，内置扩展在 `builtin/`）
 - 最小示例：[`examples/extension_example/`](../examples/extension_example/)
-- 进阶示例（`after_tool` 读取并按需改写 `web_search` 结果）：[`examples/jev-for-web-search/`](../examples/jev-for-web-search/)
+- 进阶示例（`after_tool` 读取并按需改写 `web_search` 结果；端点、密钥与模型名读
+  `extension.json` 的 `api_url` / `api_key`（或 `api_key_env` 指向的环境变量，前者优先）/
+  `model`）：[`examples/jev-for-web-search/`](../examples/jev-for-web-search/)
 - 进阶示例（`before_tool` 决定票：调用 Jev 评估 `terminal` 命令；默认禁用，复制后需把
-  `extension.json` 的 `enabled` 改为 `true` 并配置 `TYPESAFE_API_KEY`；命令原文会发送到
-  `api.typesafe.ai`）：[`examples/jev-for-terminal/`](../examples/jev-for-terminal/)
+  `extension.json` 的 `enabled` 改为 `true`，并在清单里配 `api_key`（优先）或让 `api_key_env`
+  指向的环境变量（默认 `TYPESAFE_API_KEY`）有值；命令原文会发送到 `api_url`（默认
+  `api.typesafe.ai`））：[`examples/jev-for-terminal/`](../examples/jev-for-terminal/)
 - 主循环接线：[`core/agent_loop.py`](../core/agent_loop.py)
 - 子代理接线：[`core/sub_agent.py`](../core/sub_agent.py)
