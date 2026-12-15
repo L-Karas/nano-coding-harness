@@ -14,7 +14,7 @@ import threading
 from collections.abc import Callable
 from typing import Any, Optional
 
-from core.tui.theme import PLACEHOLDER
+from core.tui.theme import BUSY_PLACEHOLDER, PLACEHOLDER
 
 
 class Turn:
@@ -76,8 +76,9 @@ class Turn:
         Returns:
             已启动的守护线程；已有回合在跑时为 None（调用方应提示忙）。
 
-        成功后清空并禁用输入条、显示 spinner 状态、重估任务栏进度，然后起守护线程；
-        线程结束（含异常）时经 call_on_app_thread 回到 App 线程收尾。
+        成功后清空并禁用输入条、占位改为进行中提示（Esc 中断）、显示 spinner 状态、
+        重估任务栏进度，然后起守护线程；线程结束（含异常）时经 call_on_app_thread 回到
+        App 线程收尾。
         """
         if self._busy:
             return None
@@ -85,12 +86,17 @@ class Turn:
         prompt = self._prompt()
         prompt.text = ""
         prompt.disabled = True
+        prompt.placeholder = BUSY_PLACEHOLDER
         self._status(status_text, spin=True)
         self._progress()
         thread = threading.Thread(target=self._run, args=(work, error_title),
                                   daemon=True, name=thread_name)
         thread.start()
         return thread
+
+    def show_busy_placeholder(self) -> None:
+        """把输入条占位恢复为进行中提示（询问收起后回合仍在跑时调用）。"""
+        self._prompt().placeholder = BUSY_PLACEHOLDER
 
     def finish(self) -> None:
         """收尾：复位忙碌态、取消挂起询问、重估进度、清空状态行、恢复输入条。

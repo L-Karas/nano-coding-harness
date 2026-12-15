@@ -4,8 +4,9 @@ from concurrent.futures import Future
 from types import SimpleNamespace
 
 from core.tui.status import _StatusLine
+from core.tui.theme import BUSY_PLACEHOLDER
 from core.tui.widgets import _CommandInput
-from tests.support import chat_app
+from tests.support import chat_app, mark_busy
 
 
 def _status(app) -> _StatusLine:
@@ -32,6 +33,21 @@ def test_permission_sync_shows_list_with_default_no():
             assert app.parts.perm.styles.display == "none"
             assert future.result(timeout=0) == "yes"
             assert not _prompt(app).disabled, "回合外作答后就地恢复输入"
+
+    asyncio.run(main())
+
+
+def test_ask_closed_mid_turn_restores_busy_placeholder():
+    """回合仍在跑：询问收起后占位要回到 Esc 中断提示，而不是空闲文案。"""
+    async def main() -> None:
+        async with chat_app(size=(100, 32)) as (app, pilot):
+            mark_busy(app)
+            app._prompt().placeholder = BUSY_PLACEHOLDER
+            app._begin_permission("Allow?", [], Future())
+            await pilot.pause()
+            app._answer("yes")
+            await pilot.pause()
+            assert _prompt(app).placeholder == BUSY_PLACEHOLDER
 
     asyncio.run(main())
 

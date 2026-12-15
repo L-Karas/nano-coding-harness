@@ -128,6 +128,7 @@ class _DockInteractions:
             return
         if self.turn.busy:
             self._set_status_text("Working…", spin=True)
+            self.turn.show_busy_placeholder()  # 询问收尾把占位复位过，回合仍在跑要改回 Esc 中断提示
             self._progress_sync()
         else:
             self.turn.finish()

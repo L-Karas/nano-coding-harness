@@ -1,6 +1,7 @@
 """前台回合 runner（Turn）：busy 门禁、工作线程、收尾顺序。纯测试，不启动 Textual。"""
 import threading
 
+from core.tui.theme import BUSY_PLACEHOLDER, PLACEHOLDER
 from core.tui.turn import Turn
 
 
@@ -52,6 +53,7 @@ def test_start_clears_prompt_and_runs_work():
     thread = h.turn.start(work, status_text="Working…", thread_name="t", error_title="⚠️")
     assert thread is not None and h.turn.busy
     assert h.prompt.text == "" and h.prompt.disabled
+    assert h.prompt.placeholder == BUSY_PLACEHOLDER, "进行中占位提示 Esc 中断"
     assert h.statuses[0] == ("Working…", True)
     assert h.progress == 1
 
@@ -72,10 +74,17 @@ def test_finish_restores_idle_ui_in_order_and_is_idempotent():
     assert h.cancelled == 1, "先取消挂起询问"
     assert h.progress == 2, "开始 + 收尾各重估一次"
     assert h.statuses[-1] == ("", False), "收尾清空状态行"
-    assert h.prompt.placeholder and not h.prompt.disabled and h.prompt.focused
+    assert h.prompt.placeholder == PLACEHOLDER and not h.prompt.disabled and h.prompt.focused
 
     h.turn.finish()  # 幂等：回合外作答也用它就地恢复
     assert h.cancelled == 2 and h.progress == 3
+
+
+def test_show_busy_placeholder_restores_prompt_hint():
+    h = _Harness()
+    h.prompt.placeholder = PLACEHOLDER  # 询问收起时 AskPanel 会把占位复位成空闲文案
+    h.turn.show_busy_placeholder()
+    assert h.prompt.placeholder == BUSY_PLACEHOLDER
 
 
 def test_worker_exception_is_notified_and_still_finishes():

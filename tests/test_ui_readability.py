@@ -5,17 +5,19 @@ from rich.cells import cell_len
 from textual.widgets import Static
 
 from core.tui.footer import token_bar_text
-from core.tui.theme import PLACEHOLDER, SECONDARY_TEXT
+from core.tui.theme import BUSY_PLACEHOLDER, PLACEHOLDER, SECONDARY_TEXT
 from tests.support import chat_app
 
 
 def test_placeholder_fits_input_line():
-    assert "\n" not in PLACEHOLDER
+    for text in (PLACEHOLDER, BUSY_PLACEHOLDER):
+        assert "\n" not in text
 
     async def main() -> None:
         async with chat_app() as (app, _):
             prompt = app._prompt()
-            assert cell_len(PLACEHOLDER) <= prompt.content_region.width
+            for text in (PLACEHOLDER, BUSY_PLACEHOLDER):
+                assert cell_len(text) <= prompt.content_region.width
 
     asyncio.run(main())
 

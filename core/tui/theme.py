@@ -10,6 +10,7 @@ DISABLED_TEXT = "#f1d195"  # 禁用项名称色：/skills / /extensions /mcp 的
 COMPACT_HINT = "#7dd3fc"  # 页脚压缩阈值提示色（青蓝，区别于次级灰）
 HOOK_TEXT = "#7dd3fc"  # /extensions 的 hook 行色（同青蓝，区别于描述次级灰）
 PLACEHOLDER = "Type a message… Enter to send · Ctrl+J for newline"
+BUSY_PLACEHOLDER = "Working… Esc to interrupt"  # 回合进行中：占位提示 Esc 可中断
 
 # 状态字形 / 配色：/extensions 启用/禁用、/mcp connected/failed 共用
 ACTIVE_GLYPH = "●"
