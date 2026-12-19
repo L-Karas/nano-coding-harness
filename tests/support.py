@@ -142,6 +142,46 @@ def install_fake_ddgs(monkeypatch, **kwargs) -> FakeDDGS:
     return fake
 
 
+class FakeHttpxResponse:
+    """httpx 响应替身：固定 status_code 与 json() 载荷。"""
+
+    def __init__(self, payload, status_code: int = 200):
+        self._payload = payload
+        self.status_code = status_code
+
+    def json(self):
+        return self._payload
+
+
+def patch_httpx_post(monkeypatch, module, response) -> dict:
+    """把 module 里的 httpx.AsyncClient 换成只实现 post 的假客户端。
+
+    Args:
+        monkeypatch: pytest monkeypatch。
+        module: 持有 httpx 属性的模块（如 core.tools.web_search.web_search）。
+        response: post 的固定返回值（有 status_code / json()）。
+
+    Returns:
+        dict：post 被调用后填入 ``payload`` / ``headers``。
+    """
+    captured = {}
+
+    class _FakeAsyncClient:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *exc):
+            return False
+
+        async def post(self, *, url, headers=None, json=None):
+            captured["payload"] = json
+            captured["headers"] = headers
+            return response
+
+    monkeypatch.setattr(module.httpx, "AsyncClient", _FakeAsyncClient)
+    return captured
+
+
 class RecordingDriver:
     """driver.write 边界替身：只记录写出的底层序列。"""
 

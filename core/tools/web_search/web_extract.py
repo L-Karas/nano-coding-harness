@@ -1,15 +1,19 @@
 import asyncio
-import os
 import shutil
 
 import httpx
 from pydantic import Field
 
 from core.runtime_context import ToolContext
+from core.search_providers import (
+    disable_search_provider,
+    get_search_api_key,
+    is_search_provider_enabled,
+)
 from core.tools.shell import build_argv_invocation, start_process
 from core.tools.tool_base import BaseTool
 from core.tools.utils import _to_text
-from core.tools.web_search.utils import update_provider_state, NO_CONTENT, PROVIDER_STATE
+from core.tools.web_search.utils import NO_CONTENT
 
 
 class WebExtract(BaseTool):
@@ -37,16 +41,10 @@ class WebExtract(BaseTool):
             ok, content = await defuddle_extract(self.url)
             if ok:
                 return content
-            if PROVIDER_STATE.firecrawl_enabled:
-                ok, content = await firecrawl_extract(self.url)
-                if ok:
-                    return content
-            if PROVIDER_STATE.tavily_enabled:
-                ok, content = await tavily_extrack(self.url)
-                if ok:
-                    return content
-            if PROVIDER_STATE.exa_enabled:
-                ok, content = await exa_extract(self.url)
+            for provider, extract in _EXTRACT_FUNCS.items():
+                if not is_search_provider_enabled(provider):
+                    continue
+                ok, content = await extract(self.url)
                 if ok:
                     return content
             ok, content = await ddgs_extract(self.url)
@@ -113,7 +111,7 @@ async def firecrawl_extract(url: str) -> tuple[bool, str]:
         ]
     }
     headers = {
-        "Authorization": f"Bearer {os.getenv('FIRECRAWL_API_KEY')}",
+        "Authorization": f"Bearer {get_search_api_key('firecrawl')}",
         "Content-Type": "application/json"
     }
     try:
@@ -130,7 +128,7 @@ async def firecrawl_extract(url: str) -> tuple[bool, str]:
             else:
                 return True, response_json.get("error", NO_CONTENT)
         elif response.status_code in (400, 401, 402, 403):
-            update_provider_state("firecrawl", enable=False)
+            disable_search_provider("firecrawl")
         return False, response_json.get("error", NO_CONTENT) + response_json.get("details", "")
     except Exception as e:
         return False, str(e)
@@ -150,7 +148,7 @@ async def tavily_extrack(url: str) -> tuple[bool, str]:
         "urls": [url],
     }
     headers = {
-        "Authorization": f"Bearer {os.getenv('TAVILY_API_KEY')}",
+        "Authorization": f"Bearer {get_search_api_key('tavily')}",
         "Content-Type": "application/json"
     }
     try:
@@ -170,7 +168,7 @@ async def tavily_extrack(url: str) -> tuple[bool, str]:
                     return False, error
                 return True, error
         elif response.status_code in (401, 432, 433):
-            update_provider_state("tavily", enable=False)
+            disable_search_provider("tavily")
         return False, response_json.get("detail", {}).get("error", NO_CONTENT)
     except Exception as e:
         return False, str(e)
@@ -188,7 +186,7 @@ async def exa_extract(url: str) -> tuple[bool, str]:
     api_url = "https://api.exa.ai/contents"
     headers = {
         "content-type": "application/json",
-        "x-api-key": os.getenv("EXA_API_KEY")
+        "x-api-key": get_search_api_key("exa")
     }
     payload = {
         "ids": [url],
@@ -209,7 +207,7 @@ async def exa_extract(url: str) -> tuple[bool, str]:
                 return True, str(status)
         else:
             if response.status_code in (400, 401, 402):
-                update_provider_state("exa", enable=False)
+                disable_search_provider("exa")
             return False, response_json.get("error", NO_CONTENT)
     except Exception as e:
         return False, str(e)
@@ -233,4 +231,9 @@ async def ddgs_extract(url: str) -> tuple[bool, str]:
         raise
 
 
-
+# 提供方名 -> 提取函数（插入顺序即调用优先级）；是否可用由 core.search_providers 判定
+_EXTRACT_FUNCS = {
+    "firecrawl": firecrawl_extract,
+    "tavily": tavily_extrack,
+    "exa": exa_extract,
+}

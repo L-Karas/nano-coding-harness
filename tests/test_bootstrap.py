@@ -47,6 +47,10 @@ def test_permission_file_is_bootstrapped():
     assert config.PATHS.PERMISSION_FILE in bootstrap_mod._json_files()
 
 
+def test_web_search_auth_file_is_bootstrapped():
+    assert config.PATHS.WEB_SEARCH_AUTH_FILE in bootstrap_mod._json_files()
+
+
 def test_skill_state_file_is_bootstrapped():
     assert config.PATHS.SKILL_STATE_FILE in bootstrap_mod._json_files()
 

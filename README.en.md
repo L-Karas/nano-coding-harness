@@ -153,7 +153,7 @@ can also be registered. For vision / thinking-level declarations and registry de
 
 | Command | Description |
 | --- | --- |
-| `/provider` | Add/remove API Keys (written to `.nano-harness/.auth.json`) |
+| `/provider` | Add/remove API Keys: model providers (written to `.nano-harness/.auth.json`) and web search providers (written to `.nano-harness/.web_search_auth.json`; environment variables are not read) |
 | `/model` | Switch the current session's model from the configured providers' model lists (changes only the in-memory client and is not persisted; the default model is changed in `/settings`) |
 | `/effort` | Switch the thinking level (`minimal` / `low` / `medium` / `high` / `max`) |
 | `/login` (alias `/logout`) | Register / unregister custom providers and models |
@@ -196,7 +196,7 @@ kitty keyboard protocol; terminals without it treat both keys as `Enter` and sen
 | `/skills` | Skill list: Enter/click sends the skill as a turn; Tab fills the invocation into the input bar; `Ctrl+E` enables/disables the selected skill |
 | `/extensions` | Extension list including disabled entries and an optional `description`; `[user]` / `[builtin]` mark the source, while disabled entries and entries that failed to load show `(disabled)` / `(error)` before the source; `Ctrl+E` enables/disables the selection |
 | `/mcp` | List of MCP server names: Enter shows that server's tool list (failed or disabled servers cannot be viewed); `Ctrl+E` enables/disables the selected server; `Insert` opens the JSON config window and `Ctrl+S` persists it; `Delete` deletes the server |
-| `/provider` | Add/remove API Keys |
+| `/provider` | Add/remove API Keys for model and web search providers |
 | `/model` | Switch the current session's model |
 | `/effort` | Switch the thinking level |
 | `/settings` | Edit AgentConfig runtime parameters |

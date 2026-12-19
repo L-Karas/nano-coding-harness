@@ -33,6 +33,7 @@ def _json_files() -> dict[Path, dict]:
         PATHS.HARNESS_SETTING_FILE: {},  # 默认值由 AgentConfig 提供，load_config 读取时补齐
         PATHS.SKILL_STATE_FILE: {"disabled": []},
         PATHS.PROVIDER_AUTH_FILE: {},
+        PATHS.WEB_SEARCH_AUTH_FILE: {},
         PATHS.CUSTOM_PROVIDER_FILE: {},
         PATHS.CUSTOM_MODEL_FILE: {},
         PATHS.MCP_CONFIG_FILE: {"mcpServers": {}},

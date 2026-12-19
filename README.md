@@ -148,7 +148,7 @@ uv run python -m core.tui.ui_textual --smoke  # TUI 无头冒烟自检（渲染/
 
 | 指令 | 说明 |
 | --- | --- |
-| `/provider` | 填 / 删 API Key（写入 `.nano-harness/.auth.json`） |
+| `/provider` | 填 / 删 API Key：模型 provider（写入 `.nano-harness/.auth.json`）与 web search provider（写入 `.nano-harness/.web_search_auth.json`，不读环境变量） |
 | `/model` | 从已配置 provider 的模型列表中切换当前会话模型（只改内存 client，不落盘；默认模型在 `/settings` 修改） |
 | `/effort` | 切换思考档位（`minimal` / `low` / `medium` / `high` / `max`） |
 | `/login`（别名 `/logout`） | 注册 / 注销自定义提供方与模型 |
@@ -190,7 +190,7 @@ uv run python -m core.tui.ui_textual --smoke  # TUI 无头冒烟自检（渲染/
 | `/skills` | 技能列表：Enter/点击把技能作为一轮对话发出；Tab 把调用信息填入输入栏；`Ctrl+E` 启用/禁用选中技能 |
 | `/extensions` | 扩展列表（含未启用项与可选 `description`）；`[user]` / `[builtin]` 标注来源，禁用 / 加载失败项在来源前显示 `(disabled)` / `(error)`；`Ctrl+E` 启用/禁用 |
 | `/mcp` | MCP server 名列表：Enter 查看该 server 的工具列表（失败/禁用项不可查看）；`Ctrl+E` 启用/禁用；`Insert` 弹出 JSON 配置窗、`Ctrl+S` 落盘；`Delete` 删除 server |
-| `/provider` | 填 / 删 API Key |
+| `/provider` | 填 / 删模型与 web search 的 API Key |
 | `/model` | 切换当前会话模型 |
 | `/effort` | 切换思考档位 |
 | `/settings` | 编辑 AgentConfig 运行参数 |

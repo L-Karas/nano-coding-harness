@@ -5,8 +5,9 @@ import pytest
 from pydantic import ValidationError
 
 import core.tools.web_search.web_search as web_search
+from core.search_providers import configure_search_provider
 from core.tools.web_search.web_search import WebSearch
-from tests.support import install_fake_ddgs
+from tests.support import FakeHttpxResponse, install_fake_ddgs, patch_httpx_post
 
 
 def test_web_search_defaults_max_results_to_10():
@@ -20,41 +21,9 @@ def test_web_search_rejects_max_results_below_one():
         WebSearch.model_validate({"query": "q", "max_results": 0})
 
 
-class _FakeResponse:
-    def __init__(self, payload, status_code=200):
-        self._payload = payload
-        self.status_code = status_code
-
-    def json(self):
-        return self._payload
-
-
-def _patch_httpx(monkeypatch, response):
-    captured = {}
-
-    class _FakeAsyncClient:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-        async def post(
-            self,
-            *,
-            url,
-            headers=None,
-            json=None,
-        ):
-            captured["payload"] = json
-            return response
-
-    monkeypatch.setattr(web_search.httpx, "AsyncClient", _FakeAsyncClient)
-    return captured
-
-
 def test_firecrawl_search_sends_max_results_as_limit(monkeypatch):
-    captured = _patch_httpx(monkeypatch, _FakeResponse({"success": True, "data": {"web": []}}))
+    captured = patch_httpx_post(
+        monkeypatch, web_search, FakeHttpxResponse({"success": True, "data": {"web": []}}))
 
     ok, _ = asyncio.run(web_search.firecrawl_search("q", max_results=3))
 
@@ -63,7 +32,7 @@ def test_firecrawl_search_sends_max_results_as_limit(monkeypatch):
 
 
 def test_tavily_search_sends_max_results(monkeypatch):
-    captured = _patch_httpx(monkeypatch, _FakeResponse({"results": []}))
+    captured = patch_httpx_post(monkeypatch, web_search, FakeHttpxResponse({"results": []}))
 
     ok, _ = asyncio.run(web_search.tavily_search("q", max_results=4))
 
@@ -72,7 +41,7 @@ def test_tavily_search_sends_max_results(monkeypatch):
 
 
 def test_exa_search_sends_max_results_as_numresults(monkeypatch):
-    captured = _patch_httpx(monkeypatch, _FakeResponse({"results": []}))
+    captured = patch_httpx_post(monkeypatch, web_search, FakeHttpxResponse({"results": []}))
 
     ok, _ = asyncio.run(web_search.exa_search("q", max_results=5))
 
@@ -96,9 +65,8 @@ def test_run_web_search_async_passes_max_results_to_provider(monkeypatch):
         calls["tavily"] = (query, max_results)
         return True, "ok"
 
-    monkeypatch.setattr(web_search, "tavily_search", fake_tavily)
-    monkeypatch.setattr(web_search.PROVIDER_STATE, "firecrawl_enabled", False)
-    monkeypatch.setattr(web_search.PROVIDER_STATE, "tavily_enabled", True)
+    configure_search_provider("tavily", "tvly-test")  # 只配了 tavily，firecrawl 跳过
+    monkeypatch.setitem(web_search._SEARCH_FUNCS, "tavily", fake_tavily)
 
     result = asyncio.run(web_search.WebSearch(query="q", max_results=7).arun())
 

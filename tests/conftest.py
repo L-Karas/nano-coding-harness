@@ -18,6 +18,7 @@ from core.bootstrap import init_harness
 init_harness()
 
 from core.client.registry import load_model_registry  # noqa: E402
+from core.search_providers import registry as search_registry  # noqa: E402
 import core.config as config  # noqa: E402
 from core.config import AgentConfig  # noqa: E402
 from core.context.session.session import SessionManager  # noqa: E402
@@ -71,6 +72,15 @@ def _manual_approval_mode(monkeypatch):
     """权限门默认层固定为 Manual：测试不依赖本机 .settings.json 的 approval_mode。"""
     monkeypatch.setattr(permission, "CONFIGMANAGER",
                         SimpleNamespace(config=AgentConfig(approval_mode="Manual")))
+
+
+@pytest.fixture(autouse=True)
+def _isolated_web_search_auth(tmp_path, monkeypatch):
+    """web search 凭证隔离到临时文件 + 复位进程内自动禁用位：测试不读写开发者的
+    .nano-harness/.web_search_auth.json。"""
+    monkeypatch.setattr(config.PATHS, "WEB_SEARCH_AUTH_FILE",
+                        tmp_path / ".web_search_auth.json")
+    monkeypatch.setattr(search_registry, "_AUTO_DISABLED", set())
 
 
 @pytest.fixture

@@ -71,6 +71,7 @@ class Paths:
     HARNESS_SETTING_FILE: Path
     SKILL_STATE_FILE: Path
     PROVIDER_AUTH_FILE: Path
+    WEB_SEARCH_AUTH_FILE: Path
     CUSTOM_PROVIDER_FILE: Path
     CUSTOM_MODEL_FILE: Path
     SESSION_INDEX_FILE: Path
@@ -111,6 +112,7 @@ class Paths:
             HARNESS_SETTING_FILE=root / ".settings.json",
             SKILL_STATE_FILE=root / ".skills.json",
             PROVIDER_AUTH_FILE=root / ".auth.json",
+            WEB_SEARCH_AUTH_FILE=root / ".web_search_auth.json",
             CUSTOM_PROVIDER_FILE=root / ".custom_providers.json",
             CUSTOM_MODEL_FILE=root / ".custom_models.json",
             SESSION_INDEX_FILE=session_dir / "session_index.jsonl",

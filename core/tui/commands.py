@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import importlib
 from typing import Any, Optional
 
 from core.context.message import content_text
@@ -49,20 +50,21 @@ class _CommandFlow:
 
     # ---------- / 弹窗指令 ----------
 
-    def _client_call(self, getter: str, title: str) -> Any:
-        """懒加载调用 core.client 的 getter。
+    def _client_call(self, getter: str, title: str, module: str = "core.client") -> Any:
+        """懒加载调用注册表模块的 getter。
 
         Args:
-            getter: `core.client` 中的函数名。
+            getter: 模块中的函数名。
             title: 失败提示的标题。
+            module: 模块路径；缺省 ``core.client``（模型注册表），web search 用 ``core.search_providers``。
 
         Returns:
             getter 的返回值；导入或调用抛异常（含演示/冒烟环境缺依赖）时
             以 error 级 toast 提示并返回 None。
         """
         try:
-            import core.client as client
-            return getattr(client, getter)()
+            registry = importlib.import_module(module)
+            return getattr(registry, getter)()
         except Exception as exc:
             self._notify(str(exc), title=title, severity="error")
             return None
@@ -176,10 +178,16 @@ class _CommandFlow:
         self.push_screen(MCPServersScreen(servers))
 
     def _open_providers(self) -> None:
-        """/provider：provider 配置列表；关闭后即时刷新页脚（2s 轮询兜底）。"""
+        """/provider：模型 + web search 两组 provider 配置列表；关闭后即时刷新页脚（2s 轮询兜底）。"""
         rows = self._client_call("get_provider_list", "⚠️ Provider List")
-        if rows is not None:
-            self.push_screen(ProviderScreen(rows), callback=lambda _: self._refresh_footer())
+        if rows is None:
+            return
+        search_rows = self._client_call("get_search_provider_list", "⚠️ Search Provider List",
+                                        module="core.search_providers")
+        if search_rows is None:
+            return  # 弹窗刷新时两组都要读，缺一组就不开半屏
+        self.push_screen(ProviderScreen(rows, search_rows),
+                         callback=lambda _: self._refresh_footer())
 
     def _open_models(self) -> None:
         """/model：可用模型列表，Enter 经 shared_model_client().set_model_client 切换。"""

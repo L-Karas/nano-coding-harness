@@ -6,7 +6,8 @@
 每个模型声明 `vision` / `thinking` / `thinking_level_map`（档位 → `reasoning_effort`），
 `thinking_level_map` 中值为 `false` 表示该模型不支持此档位（此时不发送 `reasoning_effort`）。
 
-- `/provider`：填/删 API Key（写入 `.nano-harness/.auth.json`）
+- `/provider`：填/删 API Key。同一个列表分两组：`Model Providers`（写入 `.nano-harness/.auth.json`）
+  与 `Web Search Providers`（写入 `.nano-harness/.web_search_auth.json`），见下节
 - `/model`：从已配置 provider 的模型列表中切换当前会话的模型（只改内存 client，不落盘；默认值需到 `/settings` 修改）
 - `/effort`：切换思考档位（`minimal` / `low` / `medium` / `high` / `max`）
 - `/login`（别名 `/logout`）：注册 / 注销自定义提供方与模型（写入 `.nano-harness/.custom_providers.json` /
@@ -17,6 +18,19 @@
 `shared_sub_model_client()`，也可由 `spawn_subagent.model_choice` 按单次选择取 client
 （按 `(provider, model, thinking_level)` 缓存，见
 [ADR-0016](adr/0016-subagent-model-choice.md)）。
+
+## Web search 提供方
+
+`core/search_providers/`（`storage.py` 落盘 + `registry.py` 清单 / 优先级 / 状态）单独管理
+web search 与网页提取用的 API key，与模型 provider 的 `core/client/` 互不依赖、各写各的文件。
+
+- `/provider` 的 `Web Search Providers` 组列出 `firecrawl` / `tavily` / `exa` / `brave_search`
+  （`brave_search` 已列入清单但尚未实现，配了 key 也不参与搜索；`ddgs` 免 key，始终兜底，不列出）。
+- key 只来自 `.nano-harness/.web_search_auth.json`（**不读**环境变量）；调用顺序固定为
+  firecrawl → tavily → exa → ddgs，未配置 key 或本次会话已自动禁用的提供方直接跳过。
+- 行状态三态：`[○ unconfigured]` 未配置；`[● configured]` 已配置可用；
+  `[● configured · auto-disabled]` 已配置但本次会话里搜索 / 提取遇到 401/403 等鉴权失败被自动禁用。
+  自动禁用只在内存（不落盘，重启复位），重新填 key 即恢复可用。
 
 ## 运行模式
 
@@ -53,7 +67,8 @@
 | 路径 | 内容 |
 | --- | --- |
 | `.nano-harness/.settings.json` | `AgentConfig` 参数（默认模型与思考档位、压缩与运行参数）：由 `/settings` 写入；`/model` / `/effort` 只切换当前会话的内存 client，不写盘；注销 provider / model 会清空指向它的默认模型引用 |
-| `.nano-harness/.auth.json` | 各 provider 的 `api_key` |
+| `.nano-harness/.auth.json` | 各模型 provider 的 `api_key` |
+| `.nano-harness/.web_search_auth.json` | web search 提供方的 `api_key`（结构同上：`{provider: {"api_key": ...}}`）；只由 `/provider` 写入，不读环境变量 |
 | `.nano-harness/.mcp/.mcp.json` | MCP Server 配置（`mcpServers`）；每个 server 可选 `"enabled": false` 表示禁用（缺省启用） |
 | `.nano-harness/extensions/<name>/extension.json` | 扩展清单：`enabled` 是使用开关（严格 `true` 才派发；`false` / 缺失仍会 import + `register`，只是不派发），`/extensions` 的 `Ctrl+E` 原子写回并即时切换；`description` 仅展示，其余字段由扩展自读 |
 | `.nano-harness/.skills.json` | 技能启用状态（`{"disabled": [name, ...]}`，缺省全员启用；启动时读取，`/skills` 的 `Ctrl+E` 写入并即时生效） |

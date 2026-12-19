@@ -1,23 +1,7 @@
-import os
-from dataclasses import dataclass
+"""web search / extract 的共用常量与结果格式化（提供方清单 / key / 启用状态见 core.search_providers）。"""
+
 from typing import Literal
 
-
-@dataclass
-class WebSearchProviderState:
-    firecrawl_enabled: bool = True
-    tavily_enabled: bool = True
-    exa_enabled: bool = True
-    brave_search_enabled: bool = True
-
-
-PROVIDER_STATE: WebSearchProviderState = WebSearchProviderState(
-    firecrawl_enabled=bool(os.getenv("FIRECRAWL_API_KEY")),
-    tavily_enabled=bool(os.getenv("TAVILY_API_KEY")),
-    exa_enabled=bool(os.getenv("EXA_API_KEY")),
-    brave_search_enabled=bool(os.getenv("BRAVE_SEARCH_API_KEY"))
-)
-PROVIDER_LIST = ["firecrawl", "tavily", "exa", "brave_search", "ddgs"]
 NO_CONTENT = "(No content)"
 
 _RESULT_FORMAT = "**TITLE**: {title}\n**URL**: {url}\n**DESCRIPTION**: {description}"
@@ -62,14 +46,3 @@ def format_search_result(
         results.append(formatted)
 
     return "\n---\n".join(results)
-
-
-def update_provider_state(provider: Literal["firecrawl", "tavily", "exa", "brave_search"],
-                          enable: bool) -> None:
-    """切换某个搜索提供方的进程内启用状态。
-
-    Args:
-        provider: 提供方名称。
-        enable: 是否启用。
-    """
-    setattr(PROVIDER_STATE, f"{provider}_enabled", enable)
