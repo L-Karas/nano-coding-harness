@@ -43,7 +43,7 @@ class WebSearch(BaseTool):
                 ok, result = await search(self.query, self.max_results)
                 if ok:
                     return result
-            # brave_search 已在 /provider 可配置清单里，但尚未实现（不在 _SEARCH_FUNCS 里）
+            # Brave Search 已在 /provider 可配置清单里，但尚未实现（不在 _SEARCH_FUNCS 里）
             _, result = await ddgs_search(self.query, self.max_results)
             return result
         except Exception as e:
@@ -67,7 +67,7 @@ async def firecrawl_search(query: str, max_results: int = 10) -> tuple[bool, str
         "limit": max_results
     }
     headers = {
-        "Authorization": f"Bearer {get_search_api_key('firecrawl')}",
+        "Authorization": f"Bearer {get_search_api_key('Firecrawl')}",
         "Content-Type": "application/json"
     }
     try:
@@ -82,10 +82,10 @@ async def firecrawl_search(query: str, max_results: int = 10) -> tuple[bool, str
             if response.status_code in (400,):
                 return False, str(response.json()["error"])
             if response.status_code in (401, 402, 403):
-                disable_search_provider("firecrawl")
+                disable_search_provider("Firecrawl")
             return False, str(response.json()["error"])
         else:
-            formated_results = format_search_result(response_json["data"]["web"], provider="firecrawl")
+            formated_results = format_search_result(response_json["data"]["web"], provider="Firecrawl")
             return True, formated_results
     except Exception as e:
         _LOGGER.exception(e)
@@ -109,7 +109,7 @@ async def tavily_search(query: str, max_results: int = 10) -> tuple[bool, str]:
         "max_results": max_results
     }
     headers = {
-        "Authorization": f"Bearer {get_search_api_key('tavily')}",
+        "Authorization": f"Bearer {get_search_api_key('Tavily')}",
         "Content-Type": "application/json"
     }
     try:
@@ -122,10 +122,10 @@ async def tavily_search(query: str, max_results: int = 10) -> tuple[bool, str]:
         response_json = response.json()
         if response.status_code != 200:
             if response.status_code in (401, 429, 433):
-                disable_search_provider("tavily")
+                disable_search_provider("Tavily")
             return False, str(response_json)
         else:
-            return True, format_search_result(response_json.get("results", []), provider="tavily")
+            return True, format_search_result(response_json.get("results", []), provider="Tavily")
     except Exception as e:
         _LOGGER.exception(e)
         return False, str(e)
@@ -152,7 +152,7 @@ async def exa_search(query: str, max_results: int = 10) -> tuple[bool, str]:
     }
     headers = {
         "content-type": "application/json",
-        "x-api-key": get_search_api_key("exa")
+        "x-api-key": get_search_api_key("Exa")
     }
     try:
         async with httpx.AsyncClient() as client:
@@ -163,10 +163,10 @@ async def exa_search(query: str, max_results: int = 10) -> tuple[bool, str]:
             )
         response_json = response.json()
         if response.status_code == 200:
-            return True, format_search_result(response_json.get("results", []), provider="exa")
+            return True, format_search_result(response_json.get("results", []), provider="Exa")
         else:
             if response.status_code in (401, 402):
-                disable_search_provider("exa")
+                disable_search_provider("Exa")
             return False, response_json.get("error", "")
     except Exception as e:
         _LOGGER.exception(e)
@@ -199,7 +199,7 @@ async def ddgs_search(query: str, max_results: int = 10) -> tuple[bool, str]:
 
 # 提供方名 -> 搜索函数（插入顺序即调用优先级）；是否可用由 core.search_providers 判定
 _SEARCH_FUNCS = {
-    "firecrawl": firecrawl_search,
-    "tavily": tavily_search,
-    "exa": exa_search,
+    "Firecrawl": firecrawl_search,
+    "Tavily": tavily_search,
+    "Exa": exa_search,
 }

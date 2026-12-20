@@ -7,13 +7,13 @@ NO_CONTENT = "(No content)"
 _RESULT_FORMAT = "**TITLE**: {title}\n**URL**: {url}\n**DESCRIPTION**: {description}"
 _NO_VALUE = "(none)"
 # provider -> 结果里承载 url 的字段；ddgs 用 href，其余用 url
-_URL_FIELD = {"firecrawl": "url", "tavily": "url", "exa": "url", "ddgs": "href"}
-_DESC_FIELD = {"firecrawl": "description", "tavily": "content", "ddgs": "body"}
+_URL_FIELD = {"Firecrawl": "url", "Tavily": "url", "Exa": "url", "ddgs": "href"}
+_DESC_FIELD = {"Firecrawl": "description", "Tavily": "content", "ddgs": "body"}
 
 
 def format_search_result(
         search_results: list[dict],
-        provider: Literal["firecrawl", "tavily", "exa", "brave_search", "ddgs"]
+        provider: Literal["Firecrawl", "Tavily", "Exa", "Brave Search", "ddgs"]
 ) -> str:
     """把不同提供方的搜索结果归一为统一的 Markdown 文本。
 
@@ -23,16 +23,16 @@ def format_search_result(
 
     Returns:
         以分隔线连接的格式化结果；无结果时为 "(no search result)"；
-        brave_search 未实现，返回空串。
+        Brave Search 未实现，返回空串。
     """
     if not search_results:
         return "(no search result)"
-    if provider == "brave_search":  # 未实现：保持旧行为返回空串
+    if provider == "Brave Search":  # 未实现：保持旧行为返回空串
         return ""
 
     results = []
     for result in search_results:
-        if provider == "exa":
+        if provider == "Exa":
             description = "\n".join(result.get("highlights", [_NO_VALUE]))
         else:
             description = result.get(_DESC_FIELD[provider], _NO_VALUE)
@@ -41,7 +41,7 @@ def format_search_result(
             url=result.get(_URL_FIELD[provider], _NO_VALUE),
             description=description,
         )
-        if provider == "exa":
+        if provider == "Exa":
             formatted += f"\n**PUBLISHED DATE**: {result.get('publishedDate', _NO_VALUE)}"
         results.append(formatted)
 

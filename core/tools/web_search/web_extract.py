@@ -111,7 +111,7 @@ async def firecrawl_extract(url: str) -> tuple[bool, str]:
         ]
     }
     headers = {
-        "Authorization": f"Bearer {get_search_api_key('firecrawl')}",
+        "Authorization": f"Bearer {get_search_api_key('Firecrawl')}",
         "Content-Type": "application/json"
     }
     try:
@@ -128,7 +128,7 @@ async def firecrawl_extract(url: str) -> tuple[bool, str]:
             else:
                 return True, response_json.get("error", NO_CONTENT)
         elif response.status_code in (400, 401, 402, 403):
-            disable_search_provider("firecrawl")
+            disable_search_provider("Firecrawl")
         return False, response_json.get("error", NO_CONTENT) + response_json.get("details", "")
     except Exception as e:
         return False, str(e)
@@ -148,7 +148,7 @@ async def tavily_extrack(url: str) -> tuple[bool, str]:
         "urls": [url],
     }
     headers = {
-        "Authorization": f"Bearer {get_search_api_key('tavily')}",
+        "Authorization": f"Bearer {get_search_api_key('Tavily')}",
         "Content-Type": "application/json"
     }
     try:
@@ -168,7 +168,7 @@ async def tavily_extrack(url: str) -> tuple[bool, str]:
                     return False, error
                 return True, error
         elif response.status_code in (401, 432, 433):
-            disable_search_provider("tavily")
+            disable_search_provider("Tavily")
         return False, response_json.get("detail", {}).get("error", NO_CONTENT)
     except Exception as e:
         return False, str(e)
@@ -186,7 +186,7 @@ async def exa_extract(url: str) -> tuple[bool, str]:
     api_url = "https://api.exa.ai/contents"
     headers = {
         "content-type": "application/json",
-        "x-api-key": get_search_api_key("exa")
+        "x-api-key": get_search_api_key("Exa")
     }
     payload = {
         "ids": [url],
@@ -207,7 +207,7 @@ async def exa_extract(url: str) -> tuple[bool, str]:
                 return True, str(status)
         else:
             if response.status_code in (400, 401, 402):
-                disable_search_provider("exa")
+                disable_search_provider("Exa")
             return False, response_json.get("error", NO_CONTENT)
     except Exception as e:
         return False, str(e)
@@ -233,7 +233,7 @@ async def ddgs_extract(url: str) -> tuple[bool, str]:
 
 # 提供方名 -> 提取函数（插入顺序即调用优先级）；是否可用由 core.search_providers 判定
 _EXTRACT_FUNCS = {
-    "firecrawl": firecrawl_extract,
-    "tavily": tavily_extrack,
-    "exa": exa_extract,
+    "Firecrawl": firecrawl_extract,
+    "Tavily": tavily_extrack,
+    "Exa": exa_extract,
 }

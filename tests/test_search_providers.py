@@ -32,7 +32,7 @@ def _file_entries() -> dict:
 
 
 def test_configurable_list_is_firecrawl_tavily_exa_brave():
-    assert CONFIGURABLE_PROVIDERS == ("firecrawl", "tavily", "exa", "brave_search")
+    assert CONFIGURABLE_PROVIDERS == ("Firecrawl", "Tavily", "Exa", "Brave Search")
     assert "ddgs" not in CONFIGURABLE_PROVIDERS  # 免 key，不进配置列表
     assert [name for name, _ in get_search_provider_list()] == list(CONFIGURABLE_PROVIDERS)
 
@@ -40,62 +40,62 @@ def test_configurable_list_is_firecrawl_tavily_exa_brave():
 def test_missing_file_is_empty_config():
     assert not config.PATHS.WEB_SEARCH_AUTH_FILE.exists()
     assert get_search_provider_list() == [(name, "unconfigured") for name in CONFIGURABLE_PROVIDERS]
-    assert get_search_api_key("firecrawl") == ""
-    assert not is_search_provider_enabled("firecrawl")
+    assert get_search_api_key("Firecrawl") == ""
+    assert not is_search_provider_enabled("Firecrawl")
 
 
 def test_corrupt_file_is_treated_as_empty():
     config.PATHS.WEB_SEARCH_AUTH_FILE.write_text("{not json", encoding="utf-8")
     assert get_search_provider_list() == [(name, "unconfigured") for name in CONFIGURABLE_PROVIDERS]
-    assert not is_search_provider_enabled("tavily")
+    assert not is_search_provider_enabled("Tavily")
 
     config.PATHS.WEB_SEARCH_AUTH_FILE.write_text('["a list"]', encoding="utf-8")
     assert get_search_provider_list() == [(name, "unconfigured") for name in CONFIGURABLE_PROVIDERS]
 
 
 def test_configure_writes_file_and_enables():
-    configure_search_provider("tavily", "tvly-123")
+    configure_search_provider("Tavily", "tvly-123")
 
-    assert _file_entries() == {"tavily": {"api_key": "tvly-123"}}
-    assert get_search_api_key("tavily") == "tvly-123"
-    assert has_search_api_key("tavily") and is_search_provider_enabled("tavily")
-    assert get_search_provider_status("tavily") == "configured"
-    assert get_search_provider_status("firecrawl") == "unconfigured"
+    assert _file_entries() == {"Tavily": {"api_key": "tvly-123"}}
+    assert get_search_api_key("Tavily") == "tvly-123"
+    assert has_search_api_key("Tavily") and is_search_provider_enabled("Tavily")
+    assert get_search_provider_status("Tavily") == "configured"
+    assert get_search_provider_status("Firecrawl") == "unconfigured"
 
 
 def test_configure_overwrites_key_and_keeps_others():
-    configure_search_provider("tavily", "old")
-    configure_search_provider("exa", "exa-key")
-    configure_search_provider("tavily", "new")
+    configure_search_provider("Tavily", "old")
+    configure_search_provider("Exa", "exa-key")
+    configure_search_provider("Tavily", "new")
 
-    assert get_search_api_key("tavily") == "new"
-    assert get_search_api_key("exa") == "exa-key"
+    assert get_search_api_key("Tavily") == "new"
+    assert get_search_api_key("Exa") == "exa-key"
 
 
 def test_unconfigure_removes_entry_and_is_idempotent():
-    configure_search_provider("firecrawl", "fc-key")
-    unconfigure_search_provider("firecrawl")
+    configure_search_provider("Firecrawl", "fc-key")
+    unconfigure_search_provider("Firecrawl")
 
-    assert get_search_provider_status("firecrawl") == "unconfigured"
-    assert not is_search_provider_enabled("firecrawl")
-    assert "firecrawl" not in _file_entries()
+    assert get_search_provider_status("Firecrawl") == "unconfigured"
+    assert not is_search_provider_enabled("Firecrawl")
+    assert "Firecrawl" not in _file_entries()
 
-    unconfigure_search_provider("firecrawl")  # 幂等：再删一次不报错
+    unconfigure_search_provider("Firecrawl")  # 幂等：再删一次不报错
     unconfigure_search_provider("never-configured")
 
 
 def test_auto_disable_is_in_memory_only_and_new_key_reenables():
-    configure_search_provider("exa", "exa-key")
-    disable_search_provider("exa")  # 401/403 后自动禁用
+    configure_search_provider("Exa", "exa-key")
+    disable_search_provider("Exa")  # 401/403 后自动禁用
 
-    assert get_search_provider_status("exa") == "disabled"
-    assert not is_search_provider_enabled("exa")
-    assert get_search_api_key("exa") == "exa-key"  # key 仍在文件里
-    assert _file_entries() == {"exa": {"api_key": "exa-key"}}  # 禁用状态不落盘
+    assert get_search_provider_status("Exa") == "disabled"
+    assert not is_search_provider_enabled("Exa")
+    assert get_search_api_key("Exa") == "exa-key"  # key 仍在文件里
+    assert _file_entries() == {"Exa": {"api_key": "exa-key"}}  # 禁用状态不落盘
 
-    configure_search_provider("exa", "exa-new-key")  # 重新填 key 即恢复
-    assert get_search_provider_status("exa") == "configured"
-    assert is_search_provider_enabled("exa")
+    configure_search_provider("Exa", "exa-new-key")  # 重新填 key 即恢复
+    assert get_search_provider_status("Exa") == "configured"
+    assert is_search_provider_enabled("Exa")
 
 
 def test_env_vars_are_ignored(monkeypatch):
@@ -103,18 +103,18 @@ def test_env_vars_are_ignored(monkeypatch):
         monkeypatch.setenv(name, "from-env")
 
     assert get_search_provider_list() == [(name, "unconfigured") for name in CONFIGURABLE_PROVIDERS]
-    assert get_search_api_key("firecrawl") == ""
-    assert not is_search_provider_enabled("firecrawl")
+    assert get_search_api_key("Firecrawl") == ""
+    assert not is_search_provider_enabled("Firecrawl")
 
-    configure_search_provider("firecrawl", "from-file")
-    assert get_search_api_key("firecrawl") == "from-file"  # 只认文件
+    configure_search_provider("Firecrawl", "from-file")
+    assert get_search_api_key("Firecrawl") == "from-file"  # 只认文件
 
 
 def test_request_header_uses_configured_key_not_env(monkeypatch):
     monkeypatch.setenv("FIRECRAWL_API_KEY", "env-key")
     captured = patch_httpx_post(
         monkeypatch, web_search, FakeHttpxResponse({"success": True, "data": {"web": []}}))
-    configure_search_provider("firecrawl", "file-key")
+    configure_search_provider("Firecrawl", "file-key")
 
     ok, _ = asyncio.run(web_search.firecrawl_search("q", max_results=1))
 
@@ -126,14 +126,14 @@ def test_arun_skips_unconfigured_and_uses_ddgs_fallback(monkeypatch):
     calls = []
 
     async def fake_firecrawl(query, max_results=10):
-        calls.append("firecrawl")
+        calls.append("Firecrawl")
         return True, "fc-result"
 
     async def fake_ddgs(query, max_results=10):
         calls.append("ddgs")
         return True, "ddgs-result"
 
-    monkeypatch.setitem(web_search._SEARCH_FUNCS, "firecrawl", fake_firecrawl)
+    monkeypatch.setitem(web_search._SEARCH_FUNCS, "Firecrawl", fake_firecrawl)
     monkeypatch.setattr(web_search, "ddgs_search", fake_ddgs)
 
     result = asyncio.run(web_search.WebSearch(query="q").arun())

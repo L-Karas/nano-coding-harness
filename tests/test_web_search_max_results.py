@@ -65,8 +65,8 @@ def test_run_web_search_async_passes_max_results_to_provider(monkeypatch):
         calls["tavily"] = (query, max_results)
         return True, "ok"
 
-    configure_search_provider("tavily", "tvly-test")  # 只配了 tavily，firecrawl 跳过
-    monkeypatch.setitem(web_search._SEARCH_FUNCS, "tavily", fake_tavily)
+    configure_search_provider("Tavily", "tvly-test")  # 只配了 Tavily，Firecrawl 跳过
+    monkeypatch.setitem(web_search._SEARCH_FUNCS, "Tavily", fake_tavily)
 
     result = asyncio.run(web_search.WebSearch(query="q", max_results=7).arun())
 

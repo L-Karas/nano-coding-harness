@@ -24,10 +24,11 @@
 `core/search_providers/`（`storage.py` 落盘 + `registry.py` 清单 / 优先级 / 状态）单独管理
 web search 与网页提取用的 API key，与模型 provider 的 `core/client/` 互不依赖、各写各的文件。
 
-- `/provider` 的 `Web Search Providers` 组列出 `firecrawl` / `tavily` / `exa` / `brave_search`
-  （`brave_search` 已列入清单但尚未实现，配了 key 也不参与搜索；`ddgs` 免 key，始终兜底，不列出）。
+- `/provider` 的 `Web Search Providers` 组列出 `Firecrawl` / `Tavily` / `Exa` / `Brave Search`
+  （`Brave Search` 已列入清单但尚未实现，配了 key 也不参与搜索；`ddgs` 免 key，始终兜底，不列出）。
+  名称与模型 provider 同格式（首字母大写、无下划线），UI 直接显示该名，也是凭证文件里的键。
 - key 只来自 `.nano-harness/.web_search_auth.json`（**不读**环境变量）；调用顺序固定为
-  firecrawl → tavily → exa → ddgs，未配置 key 或本次会话已自动禁用的提供方直接跳过。
+  Firecrawl → Tavily → Exa → ddgs，未配置 key 或本次会话已自动禁用的提供方直接跳过。
 - 行状态三态：`[○ unconfigured]` 未配置；`[● configured]` 已配置可用；
   `[● configured · auto-disabled]` 已配置但本次会话里搜索 / 提取遇到 401/403 等鉴权失败被自动禁用。
   自动禁用只在内存（不落盘，重启复位），重新填 key 即恢复可用。

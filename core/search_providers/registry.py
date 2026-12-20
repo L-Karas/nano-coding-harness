@@ -13,7 +13,8 @@ from typing import Literal
 from core.search_providers.storage import delete_api_key, load_api_keys, save_api_key
 
 # /provider 列出的可配置提供方（顺序即列表顺序）；ddgs 免 key，始终兜底，不在配置列表里。
-CONFIGURABLE_PROVIDERS: tuple[str, ...] = ("firecrawl", "tavily", "exa", "brave_search")
+# 名称即展示名 + 凭证文件键（同模型 provider：``Deepseek`` / ``Z.AI``），首字母大写、无下划线。
+CONFIGURABLE_PROVIDERS: tuple[str, ...] = ("Firecrawl", "Tavily", "Exa", "Brave Search")
 
 # /provider 行的三态之一
 SearchProviderStatus = Literal["unconfigured", "configured", "disabled"]

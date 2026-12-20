@@ -9,17 +9,17 @@ from core.tui.screens import ApiKeyScreen, ProviderScreen
 from smoke._util import option_texts, prompt_of, settle
 
 MODEL_ROWS = [("deepseek", False), ("qwen", True)]
-SEARCH_ROWS = [("firecrawl", "unconfigured"), ("tavily", "configured"),
-               ("exa", "disabled"), ("brave_search", "unconfigured")]
+SEARCH_ROWS = [("Firecrawl", "unconfigured"), ("Tavily", "configured"),
+               ("Exa", "disabled"), ("Brave Search", "unconfigured")]
 INITIAL_ROWS = [  # 两组齐全时的列表：首组标题无上填充，后面标题上下各留一行空白
     "Model Providers\n",
     "deepseek [○ unconfigured]",
     "qwen [● configured]",
     "\nWeb Search Providers\n",
-    "firecrawl [○ unconfigured]",
-    "tavily [● configured]",
-    "exa [● configured · auto-disabled]",
-    "brave_search [○ unconfigured]",
+    "Firecrawl [○ unconfigured]",
+    "Tavily [● configured]",
+    "Exa [● configured · auto-disabled]",
+    "Brave Search [○ unconfigured]",
 ]
 
 
@@ -163,7 +163,7 @@ async def _model_flow(app, pilot, fakes) -> None:
 async def _search_flow(app, pilot, fakes) -> None:
     """web search 组流程：录入走 core.search_providers（不碰模型凭证）；Delete 只删搜索凭证。"""
     assert await _filter(app, pilot, "firecrawl") == [
-        "Web Search Providers\n", "firecrawl [○ unconfigured]"]
+        "Web Search Providers\n", "Firecrawl [○ unconfigured]"]
     await pilot.press("enter")
     await settle(pilot)
     assert isinstance(app.screen_stack[-1], ApiKeyScreen), "web search 行 Enter 未弹出录入窗"
@@ -172,11 +172,11 @@ async def _search_flow(app, pilot, fakes) -> None:
     await settle(pilot)
     await pilot.press("enter")
     await settle(pilot)
-    assert fakes.search_calls == [("firecrawl", "fc-test-key")], fakes.search_calls
+    assert fakes.search_calls == [("Firecrawl", "fc-test-key")], fakes.search_calls
     assert fakes.model_calls == [("deepseek", "sk-test-12345")], \
         f"搜索行不应写模型凭证: {fakes.model_calls}"
     pv = _list_of(app)
-    spans = pv.get_option_at_index(1).prompt.spans  # 标题占第 0 行，firecrawl 在第 1 行
+    spans = pv.get_option_at_index(1).prompt.spans  # 标题占第 0 行，Firecrawl 在第 1 行
     assert "#16a34a" in str(spans[-1].style), \
         f"web search 行状态未刷新为已配置: {spans[-1].style}"
     print("[smoke] /provider Search Enter OK: masked API Key configures web search provider")
@@ -184,10 +184,10 @@ async def _search_flow(app, pilot, fakes) -> None:
     await pilot.press("delete")
     await settle(pilot)
     sp_hint = str(app.screen_stack[-1].query_one("#confirm-hint", Static).render())
-    assert "Remove key for firecrawl?" in sp_hint, f"搜索行 Delete 目标错误: {sp_hint!r}"
+    assert "Remove key for Firecrawl?" in sp_hint, f"搜索行 Delete 目标错误: {sp_hint!r}"
     await pilot.press("enter")  # 确认删除
     await settle(pilot)
-    assert fakes.search_dels == ["firecrawl"] and fakes.model_dels == ["deepseek"], \
+    assert fakes.search_dels == ["Firecrawl"] and fakes.model_dels == ["deepseek"], \
         f"搜索行 Delete 应只删搜索凭证: {fakes.search_dels} / {fakes.model_dels}"
     spans = _list_of(app).get_option_at_index(1).prompt.spans
     assert "#94a3b8" in str(spans[-1].style), \
@@ -196,14 +196,14 @@ async def _search_flow(app, pilot, fakes) -> None:
 
     # 自动禁用态（本次会话鉴权失败）单独一色，且仍可 Delete
     assert await _filter(app, pilot, "exa") == [
-        "Web Search Providers\n", "exa [● configured · auto-disabled]"]
+        "Web Search Providers\n", "Exa [● configured · auto-disabled]"]
     spans = _list_of(app).get_option_at_index(1).prompt.spans
     assert "#f59e0b" in str(spans[-1].style), f"自动禁用态色错误: {spans[-1].style}"
     await pilot.press("delete")
     await settle(pilot)
     await pilot.press("enter")
     await settle(pilot)
-    assert fakes.search_dels == ["firecrawl", "exa"], fakes.search_dels
+    assert fakes.search_dels == ["Firecrawl", "Exa"], fakes.search_dels
     await _filter(app, pilot, "")
     print("[smoke] /provider Search auto-disabled OK: amber state row is removable")
 
@@ -230,7 +230,7 @@ async def run(app, pilot) -> None:
             f"分组标题应为加粗青蓝: {title_style!r}"
     # option id 带组前缀：模型 model:<name> / web search search:<name>
     assert pv.get_option_at_index(1).id == "model:deepseek"
-    assert pv.get_option_at_index(4).id == "search:firecrawl"
+    assert pv.get_option_at_index(4).id == "search:Firecrawl"
     # 行末 span = 配置状态段（Option prompt 直接持原始 hex 色：
     # 灰 #94a3b8 / 暗绿 #16a34a / 琥珀 #f59e0b）
     for index, marker in ((1, "#94a3b8"), (2, "#16a34a"),
@@ -253,7 +253,7 @@ async def run(app, pilot) -> None:
         "搜索应忽略大小写并只留匹配分组"
     assert pv.highlighted == 1, "过滤后高亮应落在唯一匹配行"
     assert await _filter(app, pilot, "FIRE") == \
-        ["Web Search Providers\n", "firecrawl [○ unconfigured]"], \
+        ["Web Search Providers\n", "Firecrawl [○ unconfigured]"], \
         "搜索应同时过滤 web search 组；只剩一组时它就是首组，标题不带上填充"
     assert await _filter(app, pilot, "") == INITIAL_ROWS, "清空搜索应恢复两组全部 provider"
     assert pv.highlighted == 1, f"重建后高亮应落在首个可选行: {pv.highlighted}"
