@@ -38,9 +38,9 @@ def _get_session_id() -> str:
     """生成基于当前时间与随机串的会话文件名。
 
     Returns:
-        形如 ``session-<时间>-<uuid>.json`` 的文件名。
+        形如 ``session-<时间>-<uuid>.jsonl`` 的文件名。
     """
-    return f"session-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{uuid.uuid4().hex}.json"
+    return f"session-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{uuid.uuid4().hex}.jsonl"
 
 
 def _title_truncate(text: str) -> str:
@@ -202,14 +202,14 @@ class SessionManager:
             lines.append(json.dumps(session_dict, ensure_ascii=False))
 
         try:
-            PATHS.SESSION_INDEX_FILE.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8")
+            PATHS.SESSION_INDEX_FILE.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8", newline="\n")
         except Exception as e:
             _LOGGER.exception(e)
             return False
         return True
 
     def _update_session_messages(self, append: bool = False) -> bool:
-        """更新会话文件：rewrite 重写全量，append 只追加最后一条。
+        """更新会话文件（jsonl：一行一条消息，每条以换行结尾）：rewrite 重写全量，append 只追加最后一条。
 
         Args:
             append: True 只追加最后一条消息；False 重写全量。
@@ -223,16 +223,11 @@ class SessionManager:
         try:
             messages = self.session_map[self._current_session].messages
             if not append:
-                with open(session_path, "w", encoding="utf-8") as f:
-                    content = "\n".join(
-                        json.dumps(asdict(message), ensure_ascii=False)
-                        for message in messages
-                    )
-                    f.write(content)
+                lines = [json.dumps(asdict(message), ensure_ascii=False) for message in messages]
+                session_path.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
             else:
-                with open(session_path, "a", encoding="utf-8") as f:
-                    content = "\n" + json.dumps(asdict(messages[-1]), ensure_ascii=False)
-                    f.write(content)
+                with open(session_path, "a", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(asdict(messages[-1]), ensure_ascii=False) + "\n")
         except Exception as e:
             _LOGGER.exception(e)
             return False
@@ -377,7 +372,7 @@ class SessionManager:
                 content_lines = f.readlines()
             self.session_map[self._current_session].messages = [
                 Message(**json.loads(line.strip()))
-                for line in content_lines if line.strip()  # 跳过 append 写入的首行 / 记录间空行，否则整个会话读不回
+                for line in content_lines if line.strip()  # 容错：跳过空行
             ]
             return self.session_map[self._current_session]
         except Exception as e:
