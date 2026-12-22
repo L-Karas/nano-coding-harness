@@ -4,7 +4,7 @@ from pydantic import Field
 from core.runtime_context import ToolContext
 from core.shared.diff import resolve_path
 from core.shared.file_io import atomic_write, match_eol, normalize_newlines
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.tools.tool_base import BaseTool
 
 _LOGGER = get_logger(__name__)
@@ -63,6 +63,7 @@ class EditFile(BaseTool):
 
         first = text.find(old)
         if first < 0:
+            _LOGGER.warning(f"[Edit] old_text not found: {path} ({len(old)} chars, {preview(old)})")
             raise ValueError(
                 f"old_text not found in {self.path}; "
                 "old_text must match all characters exactly, including whitespace."
@@ -71,6 +72,8 @@ class EditFile(BaseTool):
         if second >= 0:
             first_line = text.count("\n", 0, first) + 1
             second_line = text.count("\n", 0, second) + 1
+            _LOGGER.warning(f"[Edit] ambiguous old_text rejected: {path} "
+                            f"lines {first_line},{second_line} ({preview(old)})")
             raise ValueError(
                 f"old_text occurs multiple times in {self.path} "
                 f"(lines {first_line}, {second_line}); include more surrounding context to make it unique"

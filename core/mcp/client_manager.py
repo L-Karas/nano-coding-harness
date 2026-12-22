@@ -335,10 +335,15 @@ class ClientManager:
         # 每个启用的 server 一个常驻 task，首连彼此并发；禁用项不建连，等重新启用时再由
         # apply_config 启动。
         ready_events = []
+        disabled_names = sorted(name for name, cfg in self.server_configs["mcpServers"].items()
+                                if not config.is_enabled(cfg))
         for server_name, server_config in self.server_configs["mcpServers"].items():
             if not config.is_enabled(server_config):
                 continue
             ready_events.append(self._start_server_task(server_name, server_config))
+        _LOGGER.info(f"[MCP Init] connecting {len(ready_events)} of "
+                     f"{len(self.server_configs['mcpServers'])} server(s), "
+                     f"disabled skipped: {disabled_names}")
         await asyncio.gather(*(event.wait() for event in ready_events))
 
     def apply_latest_config(self) -> None:

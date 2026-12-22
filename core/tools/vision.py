@@ -16,7 +16,7 @@ import aiofiles
 from PIL import Image, ImageOps
 
 from core.runtime_context import ToolContext
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.tools.tool_result import ImageAttachment, ToolResult
 
 _LOGGER = get_logger(__name__)
@@ -233,6 +233,7 @@ def unsupported_vision_result(source: str, mime: str, size: int | None) -> ToolR
     Returns:
         不带附件的提示结果。
     """
+    _LOGGER.info(f"[Vision] vision unsupported, image detached: {preview(source)} ({mime})")
     return ToolResult(content=f"{_image_read_line(source, mime, size)} {VISION_UNSUPPORTED_MESSAGE}")
 
 
@@ -363,6 +364,7 @@ def _require_image_mime(source: str) -> str:
     mime = image_mime(source)
     if mime is None:
         kind = "URL" if is_http_url(source) else "path"
+        _LOGGER.warning(f"[Vision] unsupported image {kind} rejected: {preview(source)}")
         raise ValueError(f"Unsupported image {kind}: {source}")
     return mime
 

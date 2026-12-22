@@ -8,7 +8,7 @@ from typing import Any
 
 from mcp_types import ImageContent, TextContent
 
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.tools import vision
 from core.tools.tool_result import ImageAttachment, ToolResult
 
@@ -41,6 +41,8 @@ def to_tool_result(result: Any, tool_name: str, tool_args: dict | None) -> ToolR
             f"[MCP Result] tool={tool_name} dropped {len(unsupported)} unsupported content block(s) "
             f"types={sorted({type(block).__name__ for block in unsupported})}")
     if getattr(result, "is_error", False):
+        _LOGGER.info(f"[MCP Result] tool={tool_name} is_error=true -> error result "
+                     f"text={preview(text)}")
         return ToolResult.error(text or f"{tool_name} failed")
 
     source = _image_source(tool_name, tool_args)
@@ -49,6 +51,8 @@ def to_tool_result(result: Any, tool_name: str, tool_args: dict | None) -> ToolR
     for index, block in enumerate((b for b in blocks if isinstance(b, ImageContent)), 1):
         mime = vision.declared_image_mime(block.mime_type)
         if mime is None:
+            _LOGGER.warning(f"[MCP Result] tool={tool_name} unsupported image "
+                            f"mime_type={block.mime_type!r} (image {index}) -> whole call is error")
             return vision.unsupported_type_result(f"{source} (image {index})", block.mime_type)
         try:
             data = base64.b64decode(block.data)
@@ -58,6 +62,8 @@ def to_tool_result(result: Any, tool_name: str, tool_args: dict | None) -> ToolR
             raise
         fitted = vision.fit_image(mime, data)
         if fitted is None:
+            _LOGGER.warning(f"[MCP Result] tool={tool_name} image {index} too large "
+                            f"({len(data)} bytes), whole call is error")
             return vision.too_large_result(f"{source} (image {index})", len(data))
         mime, data, original_size = fitted
         if original_size is not None:

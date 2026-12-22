@@ -71,16 +71,22 @@ def find_shell() -> str | None:
     bash = shutil.which("bash")
     # PATH 上的非 WSL bash（Git/MSYS2/Cygwin）与 Windows 工具链同环境，最优先
     if bash and not _is_wsl_bash(bash):
+        _LOGGER.info(f"[Shell] resolved: {bash} (kind={shell_kind(bash)})")
         return bash
 
     # bash 不在 PATH 时，按 git 安装位找 git 自带的 msys bash（优先于 WSL：环境一致）
     if git := shutil.which("git"):
         git_bash = Path(git).resolve().parent.parent / "bin" / "bash.exe"
         if git_bash.exists():
+            _LOGGER.info(f"[Shell] resolved: {git_bash} (kind={shell_kind(str(git_bash))})")
             return str(git_bash)
 
     # 兜底顺序：WSL 启动器（也是 bash，只是命令跑在 Linux 侧）> pwsh7 > Windows PowerShell
-    return bash or shutil.which("pwsh") or shutil.which("powershell")
+    resolved = bash or shutil.which("pwsh") or shutil.which("powershell")
+    if bash:
+        _LOGGER.warning(f"[Shell] only WSL bash found, commands run inside Linux env: {bash}")
+    _LOGGER.info(f"[Shell] resolved: {resolved or 'system default'} (kind={shell_kind(resolved)})")
+    return resolved
 
 
 @dataclass

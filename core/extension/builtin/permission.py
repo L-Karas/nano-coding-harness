@@ -514,6 +514,9 @@ def _rule_vote(rules: Rules, ctx: BeforeToolContext) -> RuleVote:
         return RuleVote()
     # outside_match 在末位且同 severity 取最后一条：winner is outside_match 即越界命中胜出
     details = outside_details if winner is outside_match else []
+    _LOGGER.info(f"[Permission] rule hit tool={tool_name} action={winner[0]} "
+                 f"pattern={preview(winner[1])} outside_hit={winner is outside_match} "
+                 f"details={len(details)}")
     return RuleVote(Decision(action=winner[0], reason=winner[1], source="rule"), details)
 
 
@@ -550,6 +553,8 @@ def _apply_votes(ctx: BeforeToolContext, extension_votes: Iterable[Decision],
              else []) + list(extension_votes)
     summary = _call_summary(ctx.tool_name, ctx.args)
     if len({vote.action for vote in votes}) > 1:
+        _LOGGER.warning(f"[Permission] decision conflict tool={ctx.tool_name} "
+                        f"votes={[(vote.source, vote.action) for vote in votes]}")
         sources = "\n".join(
             f"- {vote.source}: {vote.action} ({vote.reason})" for vote in votes)
         details = _card_details([sources, *rule_vote.details], summary)
@@ -559,15 +564,23 @@ def _apply_votes(ctx: BeforeToolContext, extension_votes: Iterable[Decision],
 
     vote = votes[0]
     if vote.action == "allow":
+        _LOGGER.info(f"[Permission] allow tool={ctx.tool_name} source={vote.source} "
+                     f"reason={preview(vote.reason)}")
         return
     if vote.action == "deny":
+        _LOGGER.info(f"[Permission] deny tool={ctx.tool_name} "
+                     f"source={'rule' if vote is rule_vote.decision else vote.source} "
+                     f"reason={preview(vote.reason)} detail_lines={len(rule_vote.details)}")
         if vote is rule_vote.decision:
             reason = "\n".join([vote.reason, *rule_vote.details])
             ctx._set_blocked(f"Permission denied by rule: {reason}")
         else:
             ctx._set_blocked(f"[Extension blocked] {vote.reason}")
         return
-    if not _confirm(vote.reason, _card_details(rule_vote.details, summary)):  # ask
+    allowed = _confirm(vote.reason, _card_details(rule_vote.details, summary))  # ask
+    _LOGGER.info(f"[Permission] ask tool={ctx.tool_name} reason={preview(vote.reason)} "
+                 f"answered={'yes' if allowed else 'no'}")
+    if not allowed:
         _block_by_user(ctx)
 
 
@@ -598,6 +611,8 @@ def _apply_defaults(ctx: BeforeToolContext) -> None:
         outside = _outside_paths(command, _workdir(ctx))
         if not destructive and not outside:
             return
+        _LOGGER.info(f"[Permission] default layer tool=terminal destructive={destructive} "
+                     f"outside={len(outside)} paths={preview(outside)}")
         reasons, details = [], []
         if destructive:
             reasons.append("Destructive command detected")
@@ -612,6 +627,8 @@ def _apply_defaults(ctx: BeforeToolContext) -> None:
     if (tool_name in _FILE_TOOLS
             and not _is_http_url(args.get("path", ""))
             and _is_outside_workdir(args.get("path", ""), _workdir(ctx))):
+        _LOGGER.info(f"[Permission] default layer tool={tool_name} "
+                     f"outside path={preview(args.get('path', ''))} workdir={_workdir(ctx)}")
         if not _confirm(_OUTSIDE_TITLE, [_call_summary(tool_name, args)]):
             _block_by_user(ctx)
 
@@ -635,6 +652,8 @@ def build_gate(rules: Rules) -> Callable[[BeforeToolContext], None]:
         if ctx.tool_name == "terminal":
             denial = floor_denial(ctx.args.get("command", ""))
             if denial is not None:
+                _LOGGER.warning(f"[Permission] floor deny rule={denial} tool=terminal "
+                                f"cmd={preview(ctx.args.get('command', ''))}")
                 ctx._set_blocked(
                     f"Permission denied: '{denial}' is on the deny list.")
                 return

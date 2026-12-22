@@ -203,6 +203,7 @@ def schedule_job(
     """
     err = validate_cron(cron_expression)
     if err:
+        _LOGGER.warning(f"[Cron] rejected expression '{cron_expression}': {err}")
         return err
 
     job = CronJob(
@@ -218,6 +219,8 @@ def schedule_job(
     if durable:
         save_durable_jobs()
 
+    _LOGGER.info(f"[Cron] scheduled {job.id} '{cron_expression}' durable={durable} "
+                 f"recurring={recurring}")
     return job
 
 

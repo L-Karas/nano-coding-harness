@@ -37,6 +37,7 @@ class WebExtract(BaseTool):
             提取到的正文；全部提供方失败时返回错误信息或 "(No content)"。
         """
         if not self.url:
+            _LOGGER.warning("[WebExtract] empty url, nothing to extract")
             return NO_CONTENT
 
         content = ""
@@ -68,6 +69,8 @@ class WebExtract(BaseTool):
             content = str(e)
 
         # todo: tool output budget
+        if len(content or "") > 15000:
+            _LOGGER.info(f"[WebExtract] output truncated to 15000 chars (was {len(content)})")
         return (content or NO_CONTENT)[:15000]
 
 
@@ -146,6 +149,7 @@ async def firecrawl_extract(url: str) -> tuple[bool, str]:
                 _LOGGER.warning(f"[WebExtract] Firecrawl HTTP 200 but success=false: {preview(error)}")
                 return True, error
         elif response.status_code in (400, 401, 402, 403):
+            _LOGGER.warning(f"[WebExtract] provider disabled for this session after HTTP {response.status_code}: Firecrawl")
             disable_search_provider("Firecrawl")
         return False, response_json.get("error", NO_CONTENT) + response_json.get("details", "")
     except Exception as e:
@@ -187,6 +191,7 @@ async def tavily_extrack(url: str) -> tuple[bool, str]:
                     return False, error
                 return True, error
         elif response.status_code in (401, 432, 433):
+            _LOGGER.warning(f"[WebExtract] provider disabled for this session after HTTP {response.status_code}: Tavily")
             disable_search_provider("Tavily")
         return False, response_json.get("detail", {}).get("error", NO_CONTENT)
     except Exception as e:
@@ -227,6 +232,7 @@ async def exa_extract(url: str) -> tuple[bool, str]:
                 return True, str(status)
         else:
             if response.status_code in (400, 401, 402):
+                _LOGGER.warning(f"[WebExtract] provider disabled for this session after HTTP {response.status_code}: Exa")
                 disable_search_provider("Exa")
             return False, response_json.get("error", NO_CONTENT)
     except Exception as e:

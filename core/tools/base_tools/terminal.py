@@ -92,6 +92,8 @@ class Terminal(BaseTool):
         output = (_to_text(res.stdout) + _to_text(res.stderr)).strip()
         detail = _exit_code_error(res.returncode, output)
         if detail:
+            _LOGGER.warning(f"[Terminal] command failed rc={res.returncode}: "
+                            f"{preview(self.command)}")
             raise RuntimeError(detail)
         return output or "(Tool no output)"
 
@@ -116,6 +118,8 @@ class Terminal(BaseTool):
             output = (_to_text(out) + _to_text(error)).strip()
             detail = _exit_code_error(process.returncode, output)
             if detail:
+                _LOGGER.warning(f"[Terminal] command failed rc={process.returncode}: "
+                                f"{preview(self.command)}")
                 raise RuntimeError(detail)
             return output or "(Tool no output)"
         except asyncio.CancelledError:

@@ -297,6 +297,7 @@ def assemble_tool_pool(
         for schema in mcp_client_manager.list_tools():
             name = schema["function"]["name"]
             if name in entries or name in exclude:
+                _LOGGER.info(f"[ToolPool] MCP tool skipped (name collision/excluded): {name}")
                 continue
             sync_handler = sync_handlers.get(name)
             async_handler = async_handlers.get(name)

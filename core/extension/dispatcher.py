@@ -212,6 +212,9 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
             # 异常 = 该回调弃权：回滚本次调用新登记的票，不能让崩溃回调的半票进入裁决。
             _rollback_decisions(ctx, spec, before)
             if handler.fail_closed and spec.stop_field == "blocked":
+                _LOGGER.error(f"[Extension Dispatch] fail-closed block event={event} "
+                              f"handler={handler.module_name}:{_callback_name(handler.callback)} "
+                              f"exc={type(exc).__name__}")
                 ctx._set_blocked(f"Permission check failed: {type(exc).__name__}")
                 break
             continue
@@ -222,6 +225,10 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
             f"decisions_added={_decision_count(ctx, spec) - before} "
             f"args_changed={getattr(ctx, 'args', None) != before_args}")
         if spec.stop_field and getattr(ctx, spec.stop_field, False):
+            _LOGGER.info(f"[Extension Dispatch] short-circuit event={event} "
+                         f"by={handler.module_name}:{_callback_name(handler.callback)} "
+                         f"field={spec.stop_field} "
+                         f"reason={preview(getattr(ctx, 'block_reason', '') or getattr(ctx, 'abort_reason', ''))}")
             break
     if spec.decisions:
         _drop_stale_decisions(ctx)

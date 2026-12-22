@@ -195,6 +195,8 @@ class AgentRuntime:
                     return
 
                 if outcome.finish_reason == "length":
+                    _LOGGER.warning(f"[Length] finish_reason=length escalated={state.has_escalated} "
+                                    f"recovery_count={state.recovery_count}")
                     # todo: 半截 tool_calls 情况
                     if not state.has_escalated:
                         old_max_tokens = max_tokens

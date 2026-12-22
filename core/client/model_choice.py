@@ -5,6 +5,9 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from core.client import registry
+from core.shared.logger import get_logger, preview
+
+_LOGGER = get_logger(__name__)
 
 ThinkingLevel = Literal["minimal", "low", "medium", "high", "max"]
 
@@ -35,6 +38,7 @@ class ModelChoice(BaseModel):
         ref = value.strip()
         provider, sep, model_name = ref.partition(":")
         if not sep or not provider or not model_name:
+            _LOGGER.warning(f"[Model Choice] invalid reference: {preview(value)}")
             raise ValueError("model must be in the form 'provider:model'")
         return ref
 
@@ -76,13 +80,18 @@ def validate_model_choice(choice: ModelChoice) -> None:
     """
     provider, model = choice.provider, choice.model_name
     if provider not in registry._MODEL_LIST:
+        _LOGGER.warning(f"[Model Choice] rejected '{choice.model}' @ {choice.thinking_level}: "
+                        f"unknown provider")
         raise ValueError(f"unknown provider '{provider}' in model '{choice.model}'")
     model_list = registry._MODEL_LIST[provider].get("model_list", {})
     if model not in model_list:
+        _LOGGER.warning(f"[Model Choice] rejected '{choice.model}': unknown model (provider={provider})")
         available = ", ".join(f"{provider}:{name}" for name in model_list) or "(none)"
         raise ValueError(
             f"unknown model '{choice.model}' for provider '{provider}'; "
             f"available models under '{provider}': {available}"
         )
     if not registry.is_provider_available(provider):
+        _LOGGER.warning(f"[Model Choice] rejected '{choice.model}': "
+                        f"provider '{provider}' not configured")
         raise ValueError(f"provider '{provider}' has no API key configured; run /provider first")

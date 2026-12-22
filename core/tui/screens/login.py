@@ -319,6 +319,7 @@ class UnregisterProviderScreen(_InlineConfirm, _ListPickerScreen):
             from core.client import logout_provider
             ok = logout_provider(provider)
         except Exception as exc:
+            _LOGGER.exception(f"[Login] provider unregister failed: name={provider}")
             self.app.notify(f"Failed to unregister {provider}: {_error_text(exc)}",
                             title="⚠️ Login", severity="error")
             return
@@ -352,6 +353,8 @@ class UnregisterModelScreen(_InlineConfirm, _ListPickerScreen):
             self._rows = get_model_list(custom_model=True)
         except Exception as exc:
             self._rows = []
+            log_once(_LOGGER, logging.ERROR, "tui.login.custom_models",
+                     "[Login] custom model list unavailable, list emptied")
             self.app.notify(f"Cannot load custom models: {_error_text(exc)}",
                             title="⚠️ Login", severity="error")
         _rebuild_options(self._list(), [Option(_model_row_text(model, provider), id=str(i))
@@ -379,6 +382,7 @@ class UnregisterModelScreen(_InlineConfirm, _ListPickerScreen):
             from core.client import logout_model
             ok = logout_model(provider, model)
         except Exception as exc:
+            _LOGGER.exception(f"[Login] model unregister failed: {provider}:{model}")
             self.app.notify(f"Failed to unregister {model}: {_error_text(exc)}",
                             title="⚠️ Login", severity="error")
             return

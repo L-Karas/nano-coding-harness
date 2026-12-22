@@ -209,6 +209,8 @@ async def _search_ripgrep(tctx: ToolContext | None, root: Path,
     stdout, stderr, returncode = await run_rg(command, tctx)
     error = _rg_error(returncode, stderr)
     if error and "regex parse error" in error:
+        _LOGGER.warning(f"[Grep] rg rejected pattern, switching to python engine: "
+                        f"{preview(query.pattern)}")
         # Python `re` 合法的 lookaround / 反向引用 rg 不支持：换引擎，不静默丢结果
         return await asyncio.to_thread(_search_python, root, query), None
 
@@ -270,9 +272,11 @@ def _validate_path(path: str = "", cwd: Path | None = None) -> Path:
     path = (base / Path(path)).resolve()  # 绝对路径也解析：`..` / 符号链接不得绕过下面的边界检查
 
     if not path.exists():
+        _LOGGER.warning(f"[Grep] search path rejected (not exists): {preview(path)} cwd={base}")
         raise Exception(f"path '{path}' does not exist.")
 
     if not path.is_relative_to(base):
+        _LOGGER.warning(f"[Grep] path rejected (escapes workdir): {path} not under {base}")
         raise Exception(f"path '{path}' escapes work directory '{base}'.")
 
     return path

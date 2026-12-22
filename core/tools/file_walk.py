@@ -11,7 +11,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
 
@@ -226,8 +226,13 @@ def _parse_rule(line: str, base: str) -> _Rule | None:
     line = line.lstrip("/")
     if not line:
         return None
+    try:
+        regex = re.compile(g.translate(line, recursive=True, include_hidden=True))
+    except re.error as e:
+        _LOGGER.warning(f"[FileWalk] bad .gitignore rule skipped: {preview(line)} ({e})")
+        return None
     return _Rule(
         base=base,
-        regex=re.compile(g.translate(line, recursive=True, include_hidden=True)),
+        regex=regex,
         negated=negated, dir_only=dir_only, anchored=anchored
     )

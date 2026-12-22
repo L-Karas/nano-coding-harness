@@ -93,8 +93,12 @@ def main(default_mode: str = "prod") -> None:
     configure_mode(args.mode)
 
     from core.agent_loop import make_agent_turn, start_agent_runtime
+    from core.config import PATHS
     from core.context.session import SESSION_MANAGER
+    from core.shared.logger import get_logger  # 函数内 import：本模块顶层只允许标准库
     from core.tui.ui_textual import run
+
+    get_logger("cli").info(f"[CLI] mode={args.mode} root={PATHS.HARNESS_CONFIG_DIR} version={version()}")
 
     runtime = start_agent_runtime()
     run(

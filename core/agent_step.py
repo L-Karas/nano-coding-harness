@@ -13,7 +13,7 @@ from typing import Callable, ContextManager
 
 from openai.types.chat import ChatCompletionMessageToolCall
 
-from core.background_task import should_run_background, start_background_task
+from core.background_task import is_slow_operation, should_run_background, start_background_task
 from core.client import ModelClient, model_supports_vision
 from core.context import to_llm_messages
 from core.context.tool_output import bound_tool_output
@@ -150,6 +150,7 @@ async def run_agent_step(
     llm_ctx = BeforeLLMContext(messages=messages, tools=tools, max_tokens=max_tokens)
     await dispatch("before_llm", llm_ctx, include_external=policy.use_extensions)
     if llm_ctx.aborted:
+        _LOGGER.warning(f"[Extension Abort] before_llm: {preview(llm_ctx.abort_reason)}")
         return StepOutcome(
             assistant_message={},
             followup_messages=[],
@@ -215,6 +216,7 @@ async def run_agent_step(
         )
 
     if finish_reason == "length" and policy.defer_tools_on_length:
+        _LOGGER.info(f"[Length] deferring {len(tool_calls)} tool call(s) to outer loop")
         return StepOutcome(
             assistant_message=assistant_message,
             followup_messages=injected,
@@ -302,6 +304,7 @@ async def _prepare_tool_call(
     call.function.arguments = json.dumps(tool_args, ensure_ascii=False)
     item.tool_args = tool_args
     if tool_ctx.blocked:
+        _LOGGER.warning(f"[Tool Blocked] {tool_name} reason={preview(tool_ctx.block_reason)}")
         # 拦截文案由权限门给定（模型可见），不加工具错误前缀：回放时按普通结果卡显示
         item.outcome = ToolResult(content=tool_ctx.block_reason, is_error=True)
         return item
@@ -312,10 +315,14 @@ async def _prepare_tool_call(
     with renderer.working_status():
         await dispatch("tool_execute", exec_ctx, include_external=policy.use_extensions)
     if exec_ctx.handled:
+        _LOGGER.info(f"[Tool Handled] {tool_name} executed by extension is_error={exec_ctx.is_error}")
         item.outcome = ToolResult(content=exec_ctx.result, is_error=exec_ctx.is_error)
         return item
 
     if policy.background and should_run_background(tool_name, tool_args):
+        _LOGGER.info(f"[Background Route] {tool_name} -> background "
+                     f"(explicit={tool_args.get('should_run_in_background') is True} "
+                     f"slow={is_slow_operation(tool_name, tool_args)})")
         # 先预检工具名与参数再转后台：否则未知工具 / 参数错误只能作为后台结果异步回报
         invalid = pool.precheck_call(tool_name, tool_args)
         if invalid is not None:

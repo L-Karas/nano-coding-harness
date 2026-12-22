@@ -108,6 +108,8 @@ def truncate_large_tool_outputs(messages: list) -> list:
         content = message_get(message, "content", "")
         bounded_output = bound_tool_output(tool_call_id, tool_names.get(tool_call_id, ""), content)
         if bounded_output != content:
+            _LOGGER.info(f"[Compact] bounded stale tool output: tool={tool_names.get(tool_call_id, '')} "
+                         f"call_id={tool_call_id} {len(content)} -> {len(bounded_output)} chars")
             message_set(message, "content", bounded_output)
 
     return messages
@@ -149,6 +151,9 @@ def find_index_to_split(messages: list, reserve_tokens: int) -> int:
             return index
 
     # 任意单个 turn 均大于 reserve_tokens：从最后一个 turn 开始找可切分的 assistant 下标
+    if not user_index:
+        _LOGGER.warning(f"[Compact] no turn boundary within reserve={reserve_tokens}; "
+                        f"falling back to assistant split")
     end = user_index[-1] if user_index else 0
     while end < n:
         if suffix_tokens[end] <= reserve_tokens and message_get(messages[end], "role") == "assistant":
@@ -241,6 +246,8 @@ async def compact_history(
     # 未选择模型 / 上下文未知 → 无法压缩，原样返回
     threshold = client.compact_trigger_tokens()
     if threshold <= 0:
+        _LOGGER.warning(f"[Compact] skipped: no usable context window for current model "
+                        f"(threshold={threshold})")
         return messages, False
     # 自动压缩只在历史超过阈值时触发；手动 /compact（auto_compact=False）跳过阈值判断
     if auto_compact and estimate_size(messages) < threshold:
@@ -251,6 +258,9 @@ async def compact_history(
         to_summarize, tail = messages[:split_index], messages[split_index:]
     else:
         to_summarize, tail = messages, []
+    tokens = estimate_size(messages)
+    _LOGGER.info(f"[Compact] triggered: tokens={tokens} threshold={threshold} auto={auto_compact} "
+                 f"summarize={len(to_summarize)} keep_tail={len(tail)}")
     summary = await summarize_history(to_summarize, ctx, client)
     compacted_messages = [
                              Message(role="user", content=f"<compacted_messages>\n{summary}\n</compacted_messages>")

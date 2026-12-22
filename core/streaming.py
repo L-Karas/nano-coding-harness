@@ -53,6 +53,8 @@ async def streaming_message(
                     on_text(delta.content)
 
             for tool_call in delta.tool_calls or ():
+                if tool_call.index is None:  # 纯留痕：原有行为（None 会 TypeError）不变，修复见另开单
+                    _LOGGER.warning(f"[Stream] tool_call index missing at chunk {chunks}")
                 while len(tool_calls) <= tool_call.index:
                     tool_calls.append({
                         "id": "",

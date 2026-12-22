@@ -5,12 +5,15 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Literal
 
+from core.shared.logger import get_logger
 from core.template import (
     IMAGE_OMITTED_MESSAGE,
     INJECTION_MESSAGES_PREFIX,
     INJECTION_MESSAGES_SUFFIX,
     SKILL_INVOCATION_PREFIX,
 )
+
+_LOGGER = get_logger(__name__)
 
 
 def _get_message_id() -> str:
@@ -174,6 +177,8 @@ def to_llm_messages(messages: list, *, vision: bool = True) -> list[dict]:
         role = message_get(message, "role", "")
         content = message_get(message, "content", "")
         if not vision and _has_image_part(content):
+            _LOGGER.info(f"[Prompt] image content dropped: model has no vision support, "
+                         f"message={message_get(message, 'id', '?')}")
             content = IMAGE_OMITTED_MESSAGE
         elif isinstance(content, list):
             # 请求视图不得与 Message.content 共享可变数组：before_llm 扩展的改写只留在本次请求

@@ -159,6 +159,8 @@ def toggle_extension(name: str) -> ToggleResult:
         )
     state = _manifest_state(folder)
     if state.reason is not None:
+        _LOGGER.warning(f"[Extension Toggle] name={name} rejected: manifest invalid, "
+                        f"reason={state.reason}")
         return ToggleResult(False, f"Cannot toggle '{name}': {state.reason}")
     return _apply_enabled(name, folder, state, not state.enabled)
 
@@ -211,6 +213,8 @@ def _apply_enabled(
                     detail=error if enabled else f"disabled · {error}",
                     events=events, description=description, error=True)
     if enabled:
+        _LOGGER.warning(f"[Extension Toggle] name={name} enable requested but module failed to load: "
+                        f"{error}")
         return ToggleResult(
             True,
             f"Set extension '{name}' to enabled, but it still fails to load: {error}",

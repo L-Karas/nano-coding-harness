@@ -6,8 +6,11 @@ from pydantic import Field, StringConstraints, model_validator
 from core.client import ModelChoice, validate_model_choice
 from core.config import WORKDIR
 from core.runtime_context import ToolContext
+from core.shared.logger import get_logger, preview
 from core.sub_agent import spawn_subagent
 from core.tools.tool_base import BaseTool
+
+_LOGGER = get_logger(__name__)
 
 
 class SpawnSubagent(BaseTool):
@@ -62,6 +65,8 @@ class SpawnSubagent(BaseTool):
         if self.working_directory:
             work_dir = (base / Path(self.working_directory).expanduser()).resolve()
             if not work_dir.is_dir():
+                _LOGGER.warning(f"[Subagent] working_directory rejected: "
+                                f"{preview(self.working_directory)} (resolved={work_dir})")
                 raise ValueError(f"working_directory '{work_dir}' does not exist or is not a directory")
         return await spawn_subagent(self.description, tctx.agent_run if tctx else None,
                                     goal=self.goal, role=self.role, working_directory=work_dir,

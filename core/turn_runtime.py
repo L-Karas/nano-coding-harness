@@ -118,8 +118,10 @@ class TurnRunner:
         """
         ctx, task = self._current_ctx, self._current_task
         if ctx is None or task is None:
+            _LOGGER.info("[Interrupt] rejected reason=no-active-turn")
             return False
         if task.done() or ctx.interrupted:
+            _LOGGER.info("[Interrupt] rejected reason=already-interrupted-or-done")
             return False
 
         def cancel_all() -> None:

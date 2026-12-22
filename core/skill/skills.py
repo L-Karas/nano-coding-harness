@@ -202,6 +202,7 @@ def set_skill_enabled(name: str, enabled: bool) -> tuple[bool, str]:
     """
     global _STATE_ERROR
     if name not in SKILL_REGISTRY:
+        _LOGGER.warning(f"[Skill] set_enabled rejected: unknown skill {name!r}")
         return False, f"Skill not found: {name}"
 
     before = set(_DISABLED)
@@ -258,8 +259,11 @@ def load_skill(name: str) -> str:
     """
     skill = SKILL_REGISTRY.get(name)
     if not skill:
+        _LOGGER.warning(f"[Skill] load failed: unknown skill {name!r}; "
+                        f"available={_enabled_skill_names()}")
         return f"Skill not found: {name}\n\nAvailable skills:\n{_enabled_skill_names()}"
     if name in _DISABLED:
+        _LOGGER.warning(f"[Skill] load rejected: skill {name!r} is disabled")
         return (f"Skill '{name}' is disabled. Enable it in /skills.\n\n"
                 f"Available skills:\n{_enabled_skill_names()}")
     _LOGGER.info(f"[Skill] loaded {name!r} ({len(skill.content or '')} chars) from {skill.location}")

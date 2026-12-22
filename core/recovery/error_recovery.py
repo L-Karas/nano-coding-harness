@@ -6,7 +6,7 @@ from typing import Awaitable, Callable
 from core.client import shared_model_client
 from core.config import CONFIGMANAGER
 from core.recovery.error_rules import ErrorType, classify
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
 
@@ -61,6 +61,8 @@ async def _handle_retry(error: Exception, attempt: int, max_retries: int) -> Non
         RuntimeError: 重试次数用尽；`__cause__` 为最后一次失败的原异常。
     """
     if attempt >= max_retries:
+        _LOGGER.error(f"[Error Recovery] max retries ({max_retries}) exhausted at attempt {attempt}; "
+                      f"giving up: {preview(str(error))}")
         raise RuntimeError(f"Max retries ({max_retries}) exceeded: {error}") from error
     delay = retry_delay(attempt)
     _LOGGER.warning(
@@ -79,6 +81,8 @@ async def _handle_raise(error: Exception, attempt: int, max_retries: int) -> Non
     Raises:
         Exception: 传入的 error 本身。
     """
+    _LOGGER.warning(f"[Error Recovery] non-retryable error at attempt {attempt}/{max_retries}; "
+                    f"raising immediately: {preview(str(error))}")
     raise error
 
 
@@ -116,7 +120,10 @@ async def with_retry_async(fn: Callable, provider: str = ""):
         except Exception as e:
             _LOGGER.exception(f"[Error Recovery] call failed at attempt {attempt}/{max_retries} "
                               f"(provider={provider or 'auto'})")
-            await _HANDLERS[get_error_type(e, provider)](e, attempt, max_retries)
+            error_type = get_error_type(e, provider)
+            _LOGGER.info(f"[Error Recovery] classified {error_type.name} "
+                         f"for provider={provider or 'auto'} at attempt {attempt}")
+            await _HANDLERS[error_type](e, attempt, max_retries)
             attempt += 1
 
 
