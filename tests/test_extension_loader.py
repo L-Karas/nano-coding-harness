@@ -52,7 +52,7 @@ def test_load_success_logged_with_name_and_count(tmp_path, monkeypatch):
     monkeypatch.setattr(loader, "_LOGGER", logger)
     _make_extension(tmp_path, "demo", REGISTER_LLM)
     load_extensions(tmp_path)
-    assert "[Extension] 加载成功: demo（注册 1 个回调）" in [c.args[0] for c in logger.info.call_args_list]
+    assert "[Extension Load] loaded demo (registered 1 callback(s))" in [c.args[0] for c in logger.info.call_args_list]
 
 
 def test_register_failure_does_not_log_success(tmp_path, monkeypatch):

@@ -9,6 +9,7 @@ from textual.screen import ModalScreen
 from textual.widgets import OptionList, Static, Tab, Tabs
 from textual.widgets.option_list import Option
 
+from core.shared.logger import get_logger
 from core.tui.screens.base import (
     _InstantTabs,
     _ListPickerScreen,
@@ -17,6 +18,9 @@ from core.tui.screens.base import (
     _rebuild_options,
 )
 from core.tui.utils import current_model_state
+
+# 显式名：get_logger 取模块名末段，叫 "model" 会和旧 model.log / 未来同名模块撞车
+_LOGGER = get_logger("tui_model")
 
 # 档位键 = set_thinking_level 的 map 键，顺序即 Tabs 从左到右
 _EFFORT_LEVELS = ("minimal", "low", "medium", "high", "max")
@@ -79,6 +83,8 @@ class ModelPickerScreen(_ListPickerScreen):
             from core.client import shared_model_client
             shared_model_client().set_model_client(provider, model)
         except Exception as exc:
+            _LOGGER.exception(f"[Model Switch] set_model_client failed: {provider}:{model} "
+                              f"current={self._current[0]}:{self._current[1]}")
             self.app.notify(f"Failed to switch to {model}: {_error_text(exc)}",
                             title="⚠️ Model", severity="error")
             return
@@ -161,6 +167,7 @@ class EffortScreen(ModalScreen[None]):
             from core.client import shared_model_client
             shared_model_client().set_thinking_level(level)
         except Exception as exc:
+            _LOGGER.exception(f"[Effort] set_thinking_level failed: level={level}")
             self.app.notify(f"Failed to set effort: {_error_text(exc)}",
                             title="⚠️ Effort", severity="error")
             return

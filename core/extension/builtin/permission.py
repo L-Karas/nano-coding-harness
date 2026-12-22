@@ -22,7 +22,7 @@ from core.extension.builtin.permission_patterns import floor_denial, is_destruct
 from core.extension.context import BeforeToolContext, Decision
 from core.extension.protocol import ACTIONS
 from core.interaction import ask_permission
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
 
@@ -60,18 +60,17 @@ def load_rules(path: Path) -> Rules:
         return Rules()
     try:
         text = path.read_text(encoding="utf-8")
-    except Exception as exc:
-        _LOGGER.error(
-            f"[Permission] 规则文件读取失败（{type(exc).__name__}: {exc}），忽略全部规则: {path}")
+    except Exception:
+        _LOGGER.exception(f"[Permission] rules file read failed, all rules ignored: {path}")
         return Rules()
     try:
         data = json.loads(text)
-    except json.JSONDecodeError as exc:
-        _LOGGER.error(
-            f"[Permission] 规则文件 JSON 解析失败（{type(exc).__name__}: {exc}），忽略全部规则: {path}")
+    except json.JSONDecodeError:
+        _LOGGER.exception(f"[Permission] rules JSON decode failed, all rules ignored: {path}")
         return Rules()
     if not isinstance(data, dict):
-        _LOGGER.error(f"[Permission] 规则文件顶层必须是对象，忽略全部规则: {path}")
+        _LOGGER.error(
+            f"[Permission] rules file top level must be object, all rules ignored: {path}")
         return Rules()
     return _parse_sections(data)
 
@@ -151,7 +150,7 @@ def _parse_sections(data: dict) -> Rules:
         if tool_name in _PATTERN_KEYS:
             _parse_tool_section(tool_name, section, rules)
         else:
-            _LOGGER.warning(f"[Permission] 未知工具键，忽略: {tool_name}")
+            _LOGGER.warning(f"[Permission] unknown tool key, ignored: {tool_name}")
     return rules
 
 
@@ -165,11 +164,11 @@ def _parse_tool_section(tool_name: str, section: object, rules: Rules) -> None:
     """
     pattern_key = _PATTERN_KEYS[tool_name]
     if not isinstance(section, dict):
-        _LOGGER.error(f"[Permission] {tool_name} 段必须是对象，忽略该段")
+        _LOGGER.error(f"[Permission] section {tool_name} must be object, section ignored")
         return
     for key in section:
         if key not in ("external_directory", pattern_key):
-            _LOGGER.warning(f"[Permission] {tool_name} 段未知字段，忽略: {key}")
+            _LOGGER.warning(f"[Permission] unknown field in section {tool_name}, ignored: {key}")
 
     produced = 0
     if "external_directory" in section:
@@ -179,7 +178,7 @@ def _parse_tool_section(tool_name: str, section: object, rules: Rules) -> None:
             produced += 1
         else:
             _LOGGER.error(
-                f"[Permission] 非法 action，忽略 {tool_name}.external_directory: {action!r}")
+                f"[Permission] invalid action, {tool_name}.external_directory ignored: {action!r}")
     if pattern_key in section:
         parsed = _parse_pattern_table(f"{tool_name}.{pattern_key}", section[pattern_key])
         if tool_name == "terminal":
@@ -189,7 +188,7 @@ def _parse_tool_section(tool_name: str, section: object, rules: Rules) -> None:
         target.extend(parsed)
         produced += len(parsed)
     if produced == 0:
-        _LOGGER.warning(f"[Permission] {tool_name} 段未产出任何有效规则")
+        _LOGGER.warning(f"[Permission] section {tool_name} produced no valid rule")
 
 
 def _parse_pattern_table(label: str, table: object) -> list[tuple[re.Pattern, str]]:
@@ -203,17 +202,18 @@ def _parse_pattern_table(label: str, table: object) -> list[tuple[re.Pattern, st
         编译后的 (正则, action) 列表。
     """
     if not isinstance(table, dict):
-        _LOGGER.error(f"[Permission] {label} 必须是对象，忽略该表")
+        _LOGGER.error(f"[Permission] {label} must be object, table ignored")
         return []
     parsed = []
     for pattern_text, action in table.items():
         if action not in ACTIONS:
-            _LOGGER.error(f"[Permission] 非法 action，忽略规则 {pattern_text!r}: {action!r}")
+            _LOGGER.error(
+                f"[Permission] invalid action, rule ignored {pattern_text!r}: {action!r}")
             continue
         try:
             compiled = re.compile(pattern_text, re.IGNORECASE)
-        except re.error:
-            _LOGGER.error(f"[Permission] 非法正则，忽略规则: {pattern_text!r}")
+        except re.error as exc:
+            _LOGGER.error(f"[Permission] bad regex, rule dropped: {pattern_text!r} ({exc})")
             continue
         parsed.append((compiled, action))
     return parsed
@@ -251,6 +251,8 @@ def _split_tokens(command: str) -> list[str]:
     try:
         return shlex.split(command, posix=False)
     except ValueError:
+        _LOGGER.warning(
+            f"[Permission] shlex failed, falling back to whitespace split: {preview(command)}")
         return command.split()
 
 

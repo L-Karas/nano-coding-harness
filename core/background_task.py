@@ -16,7 +16,7 @@ from openai.types.chat import ChatCompletionMessageToolCallUnion
 from core.context.truncate import truncate_tool_output
 from core.runtime_context import ToolContext
 from core.runtime_state import RUNTIME_STATE
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.template import (BACKGROUND_CANCELLED_PROMPT, BACKGROUND_MESSAGE_TEMPLATE,
                            USER_INTERRUPT_PROMPT)
 from core.tools import ToolPool, ToolResult
@@ -139,7 +139,8 @@ def start_background_task(
 
     RUNTIME_STATE.register_background(bg_id, tool_call_str, is_subagent=is_subagent)
 
-    _LOGGER.info(f"[Background Task] {bg_id}: {tool_call_str[:60]}")
+    _LOGGER.info(f"[Background] {bg_id} start tool={tool_name} subagent={is_subagent} "
+                 f"args_bytes={len(tool_call_str)} args={preview(tool_call_str)}")
 
     if pool.has_native_async(tool_name):
         # 原生异步工具直接挂在调用方的 loop 上（Agent step 就跑在 runtime loop 上），
@@ -162,6 +163,9 @@ def start_background_task(
                                               else BACKGROUND_CANCELLED_PROMPT)
             else:
                 error = t.exception()
+                if error:
+                    _LOGGER.error(f"[Background] {bg_id} failed: {type(error).__name__}: {error}",
+                                  exc_info=error)
                 result = ToolResult.error(f"{type(error).__name__}: {error}") if error else t.result()
             RUNTIME_STATE.complete_background(bg_id, result)
 
@@ -178,6 +182,7 @@ def start_background_task(
             else:
                 result = pool.execute_sync(tool_name, tool_args, tctx)
         except BaseException as e:
+            _LOGGER.error(f"[Background] {bg_id} worker failed: {type(e).__name__}: {e}", exc_info=e)
             result = (ToolResult.cancelled(USER_INTERRUPT_PROMPT) if _bg_interrupted(tctx)
                       else ToolResult.error(f"{type(e).__name__}: {e}"))
         RUNTIME_STATE.complete_background(bg_id, result)
@@ -193,7 +198,8 @@ def collect_background_results() -> list[str]:
         注入会话的通知文本列表。
     """
     done = RUNTIME_STATE.pop_completed_backgrounds()
-    _LOGGER.info(f"[Collect Background Results] {[item.id for item in done]}")
+    if done:
+        _LOGGER.debug(f"[Background] collected {[item.id for item in done]}")
 
     notifications = []
     for item in done:
@@ -208,6 +214,9 @@ def collect_background_results() -> list[str]:
             status = "completed"
         content = result.content if result is not None else ""
         content, _ = truncate_tool_output(content)
+        if status in ("error", "cancelled"):
+            _LOGGER.warning(f"[Background] {item.id} injected with status={status} "
+                            f"preview={preview(content)}")
         notifications.append(
             BACKGROUND_MESSAGE_TEMPLATE.format(
                 task_id=item.id,

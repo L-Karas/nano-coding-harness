@@ -8,9 +8,14 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Literal
 
 from core.search_providers.storage import delete_api_key, load_api_keys, save_api_key
+from core.shared.logger import get_logger, log_once
+
+# 显式 logger 名：get_logger 取模块名末段，用 __name__ 会和 core.client.registry 共用 registry.log
+_LOGGER = get_logger("search_registry")
 
 # /provider 列出的可配置提供方（顺序即列表顺序）；ddgs 免 key，始终兜底，不在配置列表里。
 # 名称即展示名 + 凭证文件键（同模型 provider：``Deepseek`` / ``Z.AI``），首字母大写、无下划线。
@@ -34,6 +39,9 @@ def get_search_api_key(provider: str) -> str:
     """
     entry = load_api_keys().get(provider)
     if not isinstance(entry, dict):
+        if entry is not None:  # 缺失是常态（未配置），只有「有该项但格式不对」才告警
+            log_once(_LOGGER, logging.WARNING, f"search_providers.registry.credential_not_object.{provider}",
+                     f"[Web Search] {provider} credential entry is not an object; treated as unconfigured")
         return ""
     return str(entry.get("api_key", "") or "")
 

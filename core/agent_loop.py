@@ -178,6 +178,7 @@ class AgentRuntime:
                     )
                 except Exception as e:
                     # 模型调用错误信息与任务执行无关，不写入会话历史，只在 TUI 上渲染错误卡
+                    _LOGGER.exception(f"[Turn Error] {type(e).__name__}: {e}")
                     error_text = f"[Error] {type(e).__name__}: {e}"
                     interaction.render_error(error_text)
                     return
@@ -191,9 +192,10 @@ class AgentRuntime:
                 if outcome.finish_reason == "length":
                     # todo: 半截 tool_calls 情况
                     if not state.has_escalated:
+                        old_max_tokens = max_tokens
                         max_tokens = CONFIGMANAGER.config.escalated_max_tokens
                         state.has_escalated = True
-                        _LOGGER.info(f"[Max tokens] retry with escalated max tokens: {max_tokens}")
+                        _LOGGER.info(f"[Max tokens] escalate {old_max_tokens} -> {max_tokens}")
                         continue
 
                     SESSION_MANAGER.add_message(outcome.assistant_message)
@@ -229,7 +231,8 @@ class AgentRuntime:
             if ctx.interrupted:
                 for t in pending:
                     t.cancel()
-                _LOGGER.warning(f"[Interrupt] {len(pending)} pending task(s) without waiting")
+                _LOGGER.warning(f"[Interrupt] cancelled {len(pending)} pending task(s): "
+                                f"{[type(t).__name__ for t in pending]}")
 
 
 def inject_background_notifications() -> list[str]:
@@ -283,9 +286,9 @@ def auto_loop(agent: AgentRuntime) -> None:
         try:
             agent.run_turn(prepare=_prepare)
         except AgentInterrupted:
-            pass  # 自动回合被 Esc 取消，不应该把线程带走
+            _LOGGER.info("[Auto Loop] turn interrupted by user")
         except Exception as e:
-            _LOGGER.warning(f"[Auto Loop] run skipped: {type(e).__name__}: {e}")
+            _LOGGER.exception(f"[Auto Loop] turn failed: {type(e).__name__}: {e}")
 
 
 def start_agent_runtime() -> AgentRuntime:
@@ -336,6 +339,6 @@ def make_agent_turn(runtime: AgentRuntime) -> Callable[[str], None]:
         try:
             runtime.run_turn()  # 阻塞至回合结束（TurnRunner 内部取锁串行）
         except AgentInterrupted:
-            pass  # 用户中断，不是错误
+            _LOGGER.info("[Turn] user turn interrupted")  # 用户中断，不是错误
 
     return agent_turn

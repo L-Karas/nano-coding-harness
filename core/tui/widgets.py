@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Any, Optional
 
 from rich.cells import cell_len
@@ -12,6 +13,7 @@ from textual.message import Message
 from textual.widgets import Input, OptionList, TextArea
 from textual.widgets.option_list import Option
 
+from core.shared.logger import get_logger, log_once
 from core.tui.theme import SECONDARY_TEXT
 from core.tui.utils import (
     SLASH_COMMAND_ALIASES,
@@ -19,6 +21,8 @@ from core.tui.utils import (
     list_project_files,
     slash_command_rows,
 )
+
+_LOGGER = get_logger(__name__)
 
 # 候选行：左列名称定宽 + 简短说明 / 相对路径（淡灰）
 _CMD_ROWS: dict[str, tuple[str, str]] = dict(zip(SLASH_COMMANDS, slash_command_rows()))
@@ -205,6 +209,8 @@ class _CommandInput(TextArea):
         try:
             return self.screen.query_one(f"#{list_id}", OptionList)
         except Exception:
+            log_once(_LOGGER, logging.WARNING, f"tui.suggest.list_missing.{list_id}",
+                     f"[Suggest] list widget missing, suggestions stalled: #{list_id}")
             return None
 
     def _sync_list(self, list_id: str, entries: list[tuple[str, Text]]) -> None:

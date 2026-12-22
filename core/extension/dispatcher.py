@@ -7,7 +7,7 @@ from typing import Callable, Iterable
 from core.extension.context import Ballot
 from core.extension.events import EventSpec, spec_for
 from core.extension.protocol import Registration, STAGE_ORDER, validate_registration
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
 _MISSING = object()
@@ -200,6 +200,7 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
             _drop_stale_decisions(ctx)
 
         before = _decision_count(ctx, spec)
+        before_args = copy.copy(getattr(ctx, "args", None))
         try:
             result = handler.callback(ctx)
             if inspect.isawaitable(result):
@@ -213,9 +214,12 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
                 ctx._set_blocked(f"Permission check failed: {type(exc).__name__}")
                 break
             continue
-        _LOGGER.debug(
-            f"[Extension] {handler.module_name}:{_callback_name(handler.callback)} 执行成功 at {event}")
         _commit_decisions(ctx, spec, handler.module_name, before)
+        _LOGGER.debug(
+            f"[Extension Dispatch] ok event={event} "
+            f"handler={handler.module_name}:{_callback_name(handler.callback)} "
+            f"decisions_added={_decision_count(ctx, spec) - before} "
+            f"args_changed={getattr(ctx, 'args', None) != before_args}")
         if spec.stop_field and getattr(ctx, spec.stop_field, False):
             break
     if spec.decisions:
@@ -285,7 +289,8 @@ def _commit_decisions(ctx: object, spec: EventSpec, module_name: str, before: in
     try:
         args_snapshot = copy.deepcopy(getattr(ctx, "args", None))
     except Exception:
-        _LOGGER.exception("[Extension] 决定票参数快照失败，已丢弃本次投票")
+        _LOGGER.exception(
+            f"[Extension Ballot] decision args snapshot failed, vote dropped module={module_name}")
         decisions.rollback_from(before)
         return
     decisions.commit_from(before, module_name, args_snapshot)
@@ -302,7 +307,8 @@ def _drop_stale_decisions(ctx: object) -> None:
         return
     dropped = decisions.drop_stale(getattr(ctx, "args", None))
     if dropped:
-        _LOGGER.info(f"[Extension] 丢弃 {dropped} 个过期决定票（参数已改写）")
+        _LOGGER.warning(
+            f"[Extension Ballot] dropped {dropped} stale decision(s) ctx={type(ctx).__name__}")
 
 
 def _normalize(ctx: object, spec: EventSpec) -> None:
@@ -318,6 +324,10 @@ def _normalize(ctx: object, spec: EventSpec) -> None:
             continue
         if value is None and field_name in spec.preserve_none:
             continue
+        if not isinstance(value, str):
+            _LOGGER.warning(
+                f"[Extension Normalize] {type(ctx).__name__}.{field_name} coerced to str, "
+                f"got {type(value).__name__} value={preview(value)}")
         setattr(ctx, field_name, str(value))
     for field_name in spec.list_fields:
         value = getattr(ctx, field_name, _MISSING)
@@ -325,6 +335,6 @@ def _normalize(ctx: object, spec: EventSpec) -> None:
             continue
         if not isinstance(value, list):
             _LOGGER.error(
-                f"[Extension] {type(ctx).__name__}.{field_name} 必须是 list，收到: "
-                f"{type(value).__name__}，已置空")
+                f"[Extension Normalize] {type(ctx).__name__}.{field_name} must be list, "
+                f"got {type(value).__name__} value={preview(value)}, reset to []")
             setattr(ctx, field_name, [])

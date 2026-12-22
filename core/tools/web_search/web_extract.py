@@ -1,5 +1,6 @@
 import asyncio
 import shutil
+import time
 
 import httpx
 from pydantic import Field
@@ -10,10 +11,13 @@ from core.search_providers import (
     get_search_api_key,
     is_search_provider_enabled,
 )
+from core.shared.logger import get_logger, preview
 from core.tools.shell import build_argv_invocation, start_process
 from core.tools.tool_base import BaseTool
 from core.tools.utils import _to_text
 from core.tools.web_search.utils import NO_CONTENT
+
+_LOGGER = get_logger(__name__)
 
 
 class WebExtract(BaseTool):
@@ -37,20 +41,25 @@ class WebExtract(BaseTool):
 
         content = ""
         try:
-            # todo: tool logger
             ok, content = await defuddle_extract(self.url)
             if ok:
                 return content
             for provider, extract in _EXTRACT_FUNCS.items():
                 if not is_search_provider_enabled(provider):
                     continue
+                start = time.monotonic()
                 ok, content = await extract(self.url)
+                elapsed = time.monotonic() - start
                 if ok:
+                    _LOGGER.info(f"[WebExtract] {provider} ok: {len(content)} chars, {elapsed:.2f}s")
                     return content
+                _LOGGER.warning(f"[WebExtract] {provider} failed: {preview(content)}")
+            _LOGGER.info("[WebExtract] falling back to ddgs extract")
             ok, content = await ddgs_extract(self.url)
             if ok:
                 return content
         except Exception as e:
+            _LOGGER.exception(f"[WebExtract] extract chain aborted: {type(e).__name__}")
             content = str(e)
 
         # todo: tool output budget
@@ -72,6 +81,7 @@ async def defuddle_extract(url: str) -> tuple[bool, str]:
     try:
         npx = shutil.which("npx")
         if not npx:
+            _LOGGER.warning("[WebExtract] npx not found, defuddle unavailable")
             raise RuntimeError("[Web Extraction] npx not found; use another method to extract the URL content")
         # 与 terminal 工具同源的优先 shell（git-bash > wsl-bash > pwsh > powershell）：
         # URL 按方言安全引用后再拼接，shell 元字符无注入/截断风险；无优先 shell 时保持 argv 分离直接执行
@@ -126,11 +136,14 @@ async def firecrawl_extract(url: str) -> tuple[bool, str]:
             if response_json.get("success"):
                 return True, response_json.get("data").get("markdown", NO_CONTENT)
             else:
-                return True, response_json.get("error", NO_CONTENT)
+                error = response_json.get("error", NO_CONTENT)
+                _LOGGER.warning(f"[WebExtract] Firecrawl HTTP 200 but success=false: {preview(error)}")
+                return True, error
         elif response.status_code in (400, 401, 402, 403):
             disable_search_provider("Firecrawl")
         return False, response_json.get("error", NO_CONTENT) + response_json.get("details", "")
     except Exception as e:
+        _LOGGER.exception(f"[WebExtract] Firecrawl raised: {type(e).__name__}")
         return False, str(e)
 
 
@@ -171,6 +184,7 @@ async def tavily_extrack(url: str) -> tuple[bool, str]:
             disable_search_provider("Tavily")
         return False, response_json.get("detail", {}).get("error", NO_CONTENT)
     except Exception as e:
+        _LOGGER.exception(f"[WebExtract] Tavily raised: {type(e).__name__}")
         return False, str(e)
 
 
@@ -210,6 +224,7 @@ async def exa_extract(url: str) -> tuple[bool, str]:
                 disable_search_provider("Exa")
             return False, response_json.get("error", NO_CONTENT)
     except Exception as e:
+        _LOGGER.exception(f"[WebExtract] Exa raised: {type(e).__name__}")
         return False, str(e)
 
 

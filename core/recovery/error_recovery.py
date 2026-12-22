@@ -63,8 +63,8 @@ async def _handle_retry(error: Exception, attempt: int, max_retries: int) -> Non
     if attempt >= max_retries:
         raise RuntimeError(f"Max retries ({max_retries}) exceeded: {error}") from error
     delay = retry_delay(attempt)
-    _LOGGER.info(
-        f"[Access rate limit] retry {attempt + 1}/{max_retries} after {delay:.1f}s")
+    _LOGGER.warning(
+        f"[Error Recovery] retry {attempt + 1}/{max_retries} after {delay:.1f}s")
     await asyncio.sleep(delay)
 
 
@@ -111,7 +111,8 @@ async def with_retry_async(fn: Callable, provider: str = ""):
         try:
             return await fn()
         except Exception as e:
-            _LOGGER.exception("[Error Recovery] Call model error")
+            _LOGGER.exception(f"[Error Recovery] call failed at attempt {attempt}/{max_retries} "
+                              f"(provider={provider or 'auto'})")
             await _HANDLERS[get_error_type(e, provider)](e, attempt, max_retries)
             attempt += 1
 

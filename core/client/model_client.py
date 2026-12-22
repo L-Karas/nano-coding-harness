@@ -59,7 +59,7 @@ class ModelClient:
         """
         if not self.current_provider or not self.current_model:
             message = "Please set provider and model"
-            _LOGGER.info(message)
+            _LOGGER.error(f"[Model] {message}; aborting call")
             raise RuntimeError(message)
 
     def load_context_length(self) -> int:
@@ -140,6 +140,7 @@ class ModelClient:
             self.current_thinking_level = ""
             self.current_model_thinking = False
             self.current_client_async = None
+            _LOGGER.warning("[Model] no default model configured; client reset to unselected")
             return
         self.set_model_client(provider, model, thinking)
 
@@ -173,6 +174,9 @@ class ModelClient:
         supported = thinking_level in model_cfg["thinking_level_map"]
         self.current_thinking_level = thinking_level if supported else ""
         self.current_model_thinking = model_cfg["thinking"]
+        if not supported:
+            _LOGGER.warning(f"[Thinking] level '{thinking_level}' unsupported by {self.current_model}; "
+                            f"falling back to no reasoning effort")
 
     def set_model_client(
         self,
@@ -216,9 +220,8 @@ class ModelClient:
         """
         self._require_selection()
         request_args = self._request_kwargs()
-        _LOGGER.info(
-            f"Model: {self.current_model}({self.current_provider}), "
-            f"request_args: {request_args}"
+        _LOGGER.debug(
+            f"[Model Request] {self.current_provider}:{self.current_model} request_args={request_args}"
         )
         return partial(
             self.current_client_async.chat.completions.create,

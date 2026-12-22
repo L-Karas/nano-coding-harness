@@ -16,7 +16,10 @@ import aiofiles
 from PIL import Image, ImageOps
 
 from core.runtime_context import ToolContext
+from core.shared.logger import get_logger
 from core.tools.tool_result import ImageAttachment, ToolResult
+
+_LOGGER = get_logger(__name__)
 
 MAX_IMAGE_BYTES = 5 * 1024 * 1024
 IMAGE_MIME_TYPES = {  # 本地图片后缀 -> MIME
@@ -162,9 +165,12 @@ def shrink_image(data: bytes) -> tuple[str, bytes] | None:
                 if not image_too_large(len(encoded)):
                     return mime, encoded
                 if size == (1, 1):
+                    _LOGGER.warning(f"[Vision] shrink gave up at 1x1, still {len(encoded)} bytes "
+                                    f"> {MAX_IMAGE_BYTES}")
                     return None
                 scale *= _SHRINK_STEP
-    except (OSError, ValueError, Image.DecompressionBombError):
+    except (OSError, ValueError, Image.DecompressionBombError) as e:
+        _LOGGER.warning(f"[Vision] shrink failed: {type(e).__name__}: {e} ({len(data)} bytes)")
         return None
 
 
@@ -374,6 +380,7 @@ def _bytes_result(source: str, mime: str, data: bytes) -> ToolResult:
     """
     fitted = fit_image(mime, data)
     if fitted is None:
+        _LOGGER.warning(f"[Vision] image rejected as too large: {source} {len(data)} bytes")
         return too_large_result(source, len(data))
     mime, data, original_size = fitted
     return attachment_result(source, mime, len(data), data_url(mime, data),

@@ -11,8 +11,12 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Literal, TypeVar
 
+from core.shared.logger import get_logger
+
 if TYPE_CHECKING:
     from core.tools import ToolResult
+
+_LOGGER = get_logger(__name__)
 
 
 DEFAULT_SUBAGENT_ROLE = "subagent"  # 直接调用方未给 role 时的兜底展示标签
@@ -149,10 +153,12 @@ class RuntimeState:
         with self._lock:
             cancel = self._cancels.pop(work_id, None)
         if cancel is None:
+            _LOGGER.warning(f"[Cancel] {work_id} has no cancel handle")
             return False
         try:
             cancel()
         except RuntimeError:
+            _LOGGER.warning(f"[Cancel] {work_id} delivery failed: loop closed", exc_info=True)
             return False
         return True
 
@@ -202,6 +208,9 @@ class RuntimeState:
             entry = self._background.get(bg_id)
             if entry is not None:
                 self._background[bg_id] = replace(entry, status="completed")
+            else:
+                _LOGGER.warning(f"[Background] complete for unknown id {bg_id}; "
+                                f"result will never be collected")
             self._background_results[bg_id] = result
             self._cancels.pop(bg_id, None)
 

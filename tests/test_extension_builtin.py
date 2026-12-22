@@ -45,13 +45,13 @@ def test_tool_call_is_logged_even_when_floor_blocks(monkeypatch):
     assert logger.info.called
 
 
-def test_tool_call_log_text_keeps_legacy_format(monkeypatch):
+def test_tool_call_log_uses_preview_for_args(monkeypatch):
     logger = MagicMock(); monkeypatch.setattr(observers, "_LOGGER", logger)
     register_builtin_extensions(rules=Rules())
     ctx = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
     asyncio.run(dispatcher.dispatch("before_tool", ctx))
     logger.info.assert_called_once_with(
-        '[HOOK] call tool terminal with arguments: {"command": "ls"}')
+        "[HOOK] call tool terminal args=dict[1] {'command': 'ls'}")
 
 
 def test_use_extensions_false_still_enforces_floor():

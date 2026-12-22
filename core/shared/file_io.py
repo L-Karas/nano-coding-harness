@@ -70,6 +70,7 @@ def _create_temp(path: Path) -> Path:
             return tmp
         except FileExistsError:
             continue
+    _LOGGER.warning(f"[File IO] temp file name collision exhausted after 100 tries: {path}")
     raise FileExistsError(f"cannot create a temp file next to {path}")
 
 

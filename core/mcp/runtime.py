@@ -96,6 +96,7 @@ async def aget_client_manager() -> "ClientManager":
         # 丢掉（peek 为 None 直接 return）；发布前补读一次，保证建连完成即用最新配置
         manager.apply_latest_config()
     except Exception:
+        _LOGGER.exception("[MCP Init] connect_all failed, releasing already-built resources")
         await manager.aclose()
         raise
     publish_ready_manager(manager)
@@ -149,11 +150,14 @@ def get_client_manager() -> "ClientManager":
         # 建连仍在后台进行：保留 pending future；刚等过一轮，窗口内后续轮次不再等
         with _manager_lock:
             _last_attempt_at = time.monotonic()
-        _LOGGER.warning("[MCP] MCP manager still connecting, falling back to builtin tools this round")
+        _LOGGER.warning(
+            f"[MCP Runtime] manager not ready within {wait:.1f}s, falling back to builtin tools "
+            f"this round status={peek_client_manager().status if peek_client_manager() else 'init'}")
         raise RuntimeError(
             "MCP manager still connecting, falling back to builtin tools this round"
         ) from None
     except Exception:
+        _LOGGER.exception("[MCP Runtime] manager init failed, cache cleared for retry")
         _reset_manager_future()  # 建连失败：清缓存，下次调用重试
         raise
 
@@ -166,5 +170,5 @@ def warmup() -> None:
     """阻塞直到建连完成或失败；由 start_agent_runtime() 在 daemon 线程调用，使首个 agent 轮次通常已就绪。"""
     try:
         _ensure_manager_started().result()
-    except Exception as e:
-        _LOGGER.error(f"[MCP] warmup failed: {e!r}")
+    except Exception:
+        _LOGGER.exception("[MCP Runtime] warmup failed")

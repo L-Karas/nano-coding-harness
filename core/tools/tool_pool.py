@@ -1,7 +1,7 @@
 from typing import Any, Callable, Literal, Mapping
 
 from core.runtime_context import ToolContext
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.tools.base_tools import *  # noqa: F401  # 导入内置工具类以注册 BaseTool 子类
 from core.tools.extra_tools import *  # noqa: F401  # 导入扩展工具类以注册 BaseTool 子类
 from core.tools.tool_base import BaseTool
@@ -168,6 +168,7 @@ class ToolPool:
         try:
             return entry.model_validate(args)
         except Exception as e:
+            _LOGGER.warning(f"[ToolPool] args rejected for {name}: {type(e).__name__}: {preview(args)}")
             return ToolResult.error(str(e))
 
     def precheck_call(self, name: str, args: dict) -> ToolResult | None:
@@ -206,8 +207,9 @@ class ToolPool:
         if isinstance(tool, ToolResult):
             return tool
         try:
+            # 两类工具（内置 / MCP）统一入口日志；参数走 preview——read / write 的 args 含整篇文件内容
+            _LOGGER.info(f"[ToolPool] executing {name} args={preview(args)}")
             if isinstance(tool, BaseTool):
-                _LOGGER.info(f"Executing tool: {name}, args: {args}")
                 content = await tool.arun(tctx)
             else:
                 content = await tool.execute_async(args, tctx)
@@ -215,6 +217,7 @@ class ToolPool:
                 return content
             return ToolResult(content=str(content))
         except Exception as e:  # AgentInterrupted 是 CancelledError（BaseException），不会被这里吃掉
+            _LOGGER.warning(f"[ToolPool] {name} raised: {type(e).__name__}: {e}", exc_info=True)
             return ToolResult.error(str(e))
 
     def execute_sync(
@@ -245,6 +248,7 @@ class ToolPool:
                 return content
             return ToolResult(content=str(content))
         except Exception as e:
+            _LOGGER.warning(f"[ToolPool] {name} (sync) raised: {type(e).__name__}: {e}", exc_info=True)
             return ToolResult.error(str(e))
 
 
@@ -275,8 +279,8 @@ def assemble_tool_pool(
         # 与 tool_pool 的模块级导入成环。
         from core.mcp import get_client_manager
         mcp_client_manager = get_client_manager()
-    except Exception as e:
-        _LOGGER.exception(f"[MCP error] Init failed, falling back to builtin tools: {e}")
+    except Exception:
+        _LOGGER.exception("[MCP error] Init failed, falling back to builtin tools")
         mcp_client_manager = None
 
     if mcp_client_manager:
@@ -286,7 +290,12 @@ def assemble_tool_pool(
             name = schema["function"]["name"]
             if name in entries or name in exclude:
                 continue
-            entries[name] = _McpEntry(schema, sync_handlers.get(name), async_handlers.get(name))
+            sync_handler = sync_handlers.get(name)
+            async_handler = async_handlers.get(name)
+            if sync_handler is None or async_handler is None:
+                _LOGGER.warning(f"[ToolPool] MCP tool {name} registered without handler: "
+                                f"sync={bool(sync_handler)}, async={bool(async_handler)}")
+            entries[name] = _McpEntry(schema, sync_handler, async_handler)
 
     return ToolPool(entries)
 

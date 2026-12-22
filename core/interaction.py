@@ -96,6 +96,9 @@ def ask_permission(message: str, details: list[str]) -> str:
         "yes" / "no"；未接入 UI 时默认 "no"。
     """
     if _ask_permission is None:
+        from core.shared.logger import get_logger
+
+        get_logger("interaction").warning("[Permission] no UI adapter registered; denying by default")
         return "no"
     return _ask_permission(message, details)
 
@@ -111,6 +114,9 @@ def ask_clarify(questions: list[str], multi_select: bool = False) -> str:
         用户答案；未接入 UI 时为 "[User cancelled]"。
     """
     if _ask_clarify is None:
+        from core.shared.logger import get_logger
+
+        get_logger("interaction").warning("[Clarify] no UI adapter registered; returning cancelled")
         return "[User cancelled]"
     return _ask_clarify(questions, multi_select)
 
@@ -171,6 +177,10 @@ def render_error(message: str) -> None:
     """
     if _render_error is not None:
         _render_error(message)
+    else:
+        from core.shared.logger import get_logger, preview
+
+        get_logger("interaction").warning(f"[Error Card] dropped (no adapter): {preview(message)}")
 
 
 def notify(message: str, title: str = "", severity: str = "information") -> None:

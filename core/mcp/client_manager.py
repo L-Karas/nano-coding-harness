@@ -5,13 +5,14 @@ anyio 的 cancel scope 要求进入与退出在同一 task，所以配置变更 
 排进该 server 的队列，由常驻 task 自己断旧连新（或退出），调用方不等待建连。
 """
 import asyncio
+import time
 from concurrent.futures import Future
 from contextlib import AsyncExitStack
 
 from mcp import ClientSession, ClientSessionGroup
 
 from core.runtime_context import AgentRunContext
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.tools.tool_result import ToolResult
 from . import config, naming, result_mapping, runtime, transport
 
@@ -110,8 +111,12 @@ class ClientManager:
             return result_mapping.to_tool_result(raw, tool_name, tool_args)
         except TimeoutError as e:
             future.cancel()  # 超时后底层调用仍在 MCP loop 上运行，取消掉再抛
+            _LOGGER.warning(
+                f"[MCP Timeout] tool={tool_name} exceeded {_TOOL_CALL_TIMEOUT:g}s, "
+                f"cancel requested (server may still be running)")
             raise _mcp_error(tool_name, e) from e
         except Exception as e:
+            _LOGGER.warning(f"[MCP Call] failed tool={tool_name} err={type(e).__name__}: {e}")
             raise _mcp_error(tool_name, e) from e
 
     async def tool_call_async(
@@ -140,6 +145,7 @@ class ClientManager:
         if ctx:
             ctx.raise_if_cancelled()
 
+        start = time.monotonic()
         call = asyncio.wrap_future(self._submit(tool_name, tool_args))
         try:
             raw = await asyncio.wait_for(call, _TOOL_CALL_TIMEOUT)
@@ -148,11 +154,11 @@ class ClientManager:
                 result_mapping.to_tool_result, raw, tool_name, tool_args
             )
         except Exception as e:  # CancelledError / AgentInterrupted 是 BaseException，照旧向上抛
+            _LOGGER.warning(f"[MCP Call] failed tool={tool_name} err={type(e).__name__}: {e}")
             raise _mcp_error(tool_name, e) from e
         _LOGGER.info(
-            f"[MCP] {tool_name} -> {result.content[:50]} "
-            f"({len(result.images)} image(s))"
-        )
+            f"[MCP Call] ok tool={tool_name} elapsed={time.monotonic() - start:.2f}s "
+            f"images={len(result.images)} content={preview(result.content)}")
         return result
 
     def list_tools(self) -> list[dict]:
@@ -191,6 +197,10 @@ class ClientManager:
                         },
                     }
                 )
+                if tool_name in handlers:
+                    _LOGGER.warning(
+                        f"[MCP Tools] duplicate global tool name {tool_name}, "
+                        f"previous handler overwritten")
                 handlers[tool_name] = lambda *, _name=tool_name, **kwargs: self.tool_call(_name, kwargs)
                 async_handlers[tool_name] = (
                     lambda *, _name=tool_name, ctx=None, **kwargs: self.tool_call_async(_name, ctx, kwargs))
@@ -205,10 +215,12 @@ class ClientManager:
             server_name: 配置里的 server 名。
             session: 已建立的 MCP 会话。
         """
-        _LOGGER.info(f"[MCP] connect {server_name} success")
         self.status[server_name] = "connected"
         self.session_map[server_name] = session
         self._refresh_tools()
+        _LOGGER.info(
+            f"[MCP Connect] server={server_name} connected "
+            f"tools={len(self.tools_by_server.get(server_name, []))}")
 
     async def _close_session(self, server_name: str) -> None:
         """断开并注销该 server 的会话（本来没有会话则为空操作）；随后移除它的工具。
@@ -221,8 +233,8 @@ class ClientManager:
             return
         try:
             await self.session_group.disconnect_from_server(session)
-        except Exception as e:
-            _LOGGER.error(f"[MCP] disconnect {server_name} failed: {e!r}")
+        except Exception:
+            _LOGGER.exception(f"[MCP Disconnect] server={server_name} close failed")
         self._refresh_tools()
 
     async def _manage_server(
@@ -251,9 +263,11 @@ class ClientManager:
                     session = await self.session_group.connect_to_server(
                         transport.build_server_params(server_name, server_config)
                     )
-                except Exception as e:
+                except Exception:
                     self.status[server_name] = "failed"
-                    _LOGGER.error(f"[MCP] connect {server_name} failed: {e!r}")
+                    _LOGGER.exception(
+                        f"[MCP Connect] server={server_name} connect failed "
+                        f"transport={transport.get_transport_type(server_config)}")
                 else:
                     self._register_session(server_name, session)
                 ready.set()
@@ -261,8 +275,14 @@ class ClientManager:
                 await self._close_session(server_name)  # 收到新配置 / 停止：先断旧
                 # 等旧连接断开期间可能又排入新的禁用 / 启用 / 改配置（例如禁用后立刻
                 # 启用）。只保留最新一条，避免为同一个 server 起第二个并发连接。
+                dropped = 0
                 while not commands.empty():
                     server_config = commands.get_nowait()
+                    dropped += 1
+                if dropped:
+                    _LOGGER.warning(
+                        f"[MCP Reconnect] server={server_name} dropped {dropped} superseded "
+                        f"command(s), keeping latest")
                 if server_config is _STOP:
                     return
         finally:
@@ -346,7 +366,9 @@ class ClientManager:
         for server_name in new_names - old_names:
             if not config.is_enabled(new_configs[server_name]):
                 continue
-            _LOGGER.info(f"[MCP] connect {server_name}")
+            _LOGGER.info(
+                f"[MCP Config] connect server={server_name} "
+                f"transport={transport.get_transport_type(new_configs[server_name])} enabled=True")
             self._start_or_queue(server_name, new_configs[server_name])
 
         for server_name in old_names & new_names:
@@ -355,20 +377,26 @@ class ClientManager:
                 continue
             old_enabled, new_enabled = config.is_enabled(old_cfg), config.is_enabled(new_cfg)
             if old_enabled and not new_enabled:
-                _LOGGER.info(f"[MCP] disable {server_name}")
+                _LOGGER.info(
+                    f"[MCP Config] disable server={server_name} "
+                    f"transport={transport.get_transport_type(new_cfg)} enabled=False")
                 self._send(server_name, _STOP)
                 self.status.pop(server_name, None)
             elif new_enabled and not old_enabled:
-                _LOGGER.info(f"[MCP] enable {server_name}")
+                _LOGGER.info(
+                    f"[MCP Config] enable server={server_name} "
+                    f"transport={transport.get_transport_type(new_cfg)} enabled=True")
                 self._start_or_queue(server_name, new_cfg)
             elif old_enabled and new_enabled:
-                _LOGGER.info(f"[MCP] update {server_name} config")
+                _LOGGER.info(
+                    f"[MCP Config] update server={server_name} "
+                    f"transport={transport.get_transport_type(new_cfg)} enabled=True")
                 self._start_or_queue(server_name, new_cfg)
             else:
                 self.status.pop(server_name, None)  # 两边都禁用：只更新配置
 
         for server_name in old_names - new_names:
-            _LOGGER.info(f"[MCP] disconnect {server_name}")
+            _LOGGER.info(f"[MCP Config] disconnect server={server_name} (removed from config)")
             self._send(server_name, _STOP)
             self.status.pop(server_name, None)
         self.server_configs = new_server_configs
@@ -382,6 +410,9 @@ class ClientManager:
         """
         if commands := self._server_commands.get(server_name):
             commands.put_nowait(command)
+        else:
+            _LOGGER.warning(
+                f"[MCP Config] command dropped, no live task for server={server_name}")
 
     def _start_or_queue(self, server_name: str, server_config: dict) -> None:
         """有常驻 task 就排队（由它串行重启），否则新建一个。

@@ -142,11 +142,12 @@ def build_system_prompt(
         组装完成的系统提示文本。
     """
     tools = tools or []
-    _LOGGER.debug(f"Building system prompt for {agent_type}, {len(tools)} tools")
     tools_table = build_tools_table(tools)
     memories_table = build_memories_table()
     skills_table = build_skills_table()
     guidelines = build_guidelines()
+    _LOGGER.debug(f"[Prompt] build system prompt: agent_type={agent_type} tools={len(tools)} "
+                  f"memories={len(MEMORY_MANAGER.memories)} skills={len(load_skills() or {})}")
 
     if agent_type == "main":
         return SYSTEM_PROMPT_TEMPLATE.format(

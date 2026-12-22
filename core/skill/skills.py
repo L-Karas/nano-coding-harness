@@ -68,7 +68,8 @@ def _parse_frontmatter(text: str, skill_dir: Path) -> tuple[Any, str]:
     try:
         meta = yaml.safe_load(parts[1]) or {}
     except yaml.YAMLError:
-        _LOGGER.exception(f"[Skill] Load skill {skill_dir} error")
+        _LOGGER.exception(f"[Skill] frontmatter parse failed: {skill_dir}/SKILL.md; "
+                          f"continuing with empty metadata")
         meta = {}
 
     return meta, parts[2].strip()
@@ -86,7 +87,7 @@ def _read_state() -> tuple[set[str], str | None]:
     try:
         data = json.loads(state_file.read_text(encoding="utf-8"))
     except Exception as exc:
-        _LOGGER.error(f"[Skill] Read state {state_file} error: {exc!r}")
+        _LOGGER.exception(f"[Skill] failed to read state file {state_file}; all skills stay enabled")
         return set(), f"failed to read .skills.json: {exc}"
     if not isinstance(data, dict):
         _LOGGER.error(f"[Skill] State {state_file} is not an object")
@@ -147,10 +148,13 @@ def scan_skills() -> None:
                 location=str(skill_directory.resolve()),
                 skill_type=skill_type,
             )
-            _LOGGER.info(f"[Skill] Load {skill_type} skill {skill_directory} success")
+            _LOGGER.info(f"[Skill] loaded {skill_type} skill {name!r} from {skill_directory} "
+                         f"({len(content)} chars)")
 
     _load_state()
     if _STATE_ERROR is not None:
+        _LOGGER.warning(f"[Skill] state unreadable; fail-open: all {len(SKILL_REGISTRY)} skill(s) enabled, "
+                        f"stale-disabled cleanup skipped")
         return
 
     stale = _DISABLED - SKILL_REGISTRY.keys()
@@ -159,8 +163,9 @@ def scan_skills() -> None:
     _DISABLED -= stale
     try:
         _write_state(_DISABLED)
-    except OSError as exc:
-        _LOGGER.error(f"[Skill] Write state {PATHS.SKILL_STATE_FILE} error: {exc!r}")
+    except OSError:
+        _LOGGER.exception(f"[Skill] failed to persist pruned state to {PATHS.SKILL_STATE_FILE}; "
+                          f"{len(stale)} stale name(s) still in memory only")
 
 
 def is_skill_enabled(name: str) -> bool:
@@ -210,7 +215,8 @@ def set_skill_enabled(name: str, enabled: bool) -> tuple[bool, str]:
     except Exception as exc:  # 文件系统 / 编码错误都回滚，不能让 UI 动作抛穿
         _DISABLED.clear()
         _DISABLED.update(before)
-        _LOGGER.error(f"[Skill] Write state {PATHS.SKILL_STATE_FILE} error: {exc!r}")
+        _LOGGER.exception(f"[Skill] state write failed, rolled back to previous set "
+                          f"(set_skill_enabled name={name!r} enabled={enabled})")
         return False, f"Failed to save skill state: {exc}"
     _STATE_ERROR = None  # 成功写出合法状态即视为故障已修复
     return True, f"{action} skill '{name}'"

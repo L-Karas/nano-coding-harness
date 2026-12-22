@@ -15,6 +15,10 @@ from functools import cache
 from pathlib import Path
 from typing import Literal
 
+from core.shared.logger import get_logger, preview
+
+_LOGGER = get_logger(__name__)
+
 _WSL_BASH_RE = re.compile(r"^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$", re.IGNORECASE)
 _PS_UTF8_PREFIX = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n"
 
@@ -199,10 +203,14 @@ async def start_process(invocation: ShellInvocation, cwd: str | Path | None = No
         cwd=cwd,
         **hidden_console_kwargs(),
     )
-    if invocation.use_shell:
-        process = await asyncio.create_subprocess_shell(invocation.argv[0], **kwargs)
-    else:
-        process = await asyncio.create_subprocess_exec(*invocation.argv, **kwargs)
+    try:
+        if invocation.use_shell:
+            process = await asyncio.create_subprocess_shell(invocation.argv[0], **kwargs)
+        else:
+            process = await asyncio.create_subprocess_exec(*invocation.argv, **kwargs)
+    except OSError as e:  # 只记日志，异常原样上抛（可执行文件被删 / 无权限 / argv 过长）
+        _LOGGER.error(f"[Shell] spawn failed: {preview(invocation.argv)}: {e}")
+        raise
     if invocation.stdin_script is not None:
         process.stdin.write(invocation.stdin_script.encode("utf-8"))
         await process.stdin.drain()

@@ -27,7 +27,7 @@ from core.extension import (
 from core.recovery.error_recovery import with_retry_async
 from core.runtime_context import ToolContext
 from core.shared.diff import DIFF_TOOLS, preview_edit, preview_write
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.streaming import streaming_message
 from core.template import (
     BACKGROUND_STARTED_PROMPT,
@@ -160,15 +160,20 @@ async def run_agent_step(
         )
 
     with renderer.working_status():
-        stream = await with_retry_async(
-            lambda: client.get_model_client()(
-                messages=llm_ctx.messages,
-                tools=llm_ctx.tools,
-                max_tokens=client.clamp_max_tokens(llm_ctx.max_tokens),
-                stream=True,
-            ),
-            provider=client.current_provider,
-        )
+        try:
+            stream = await with_retry_async(
+                lambda: client.get_model_client()(
+                    messages=llm_ctx.messages,
+                    tools=llm_ctx.tools,
+                    max_tokens=client.clamp_max_tokens(llm_ctx.max_tokens),
+                    stream=True,
+                ),
+                provider=client.current_provider,
+            )
+        except Exception:
+            _LOGGER.exception(f"[Model Call] failed provider={client.current_provider} "
+                              f"model={client.current_model} max_tokens={llm_ctx.max_tokens}")
+            raise
 
     with renderer.thinking_status(), renderer.scope():
         content, reasoning_content, tool_calls, finish_reason, usage = await streaming_message(
@@ -277,6 +282,8 @@ async def _prepare_tool_call(
         call = ChatCompletionMessageToolCall(**tool_call)
         tool_args = json.loads(call.function.arguments or "{}")
     except json.JSONDecodeError as e:
+        _LOGGER.warning(f"[Tool Parse] {item.tool_name} args parse failed: {e} "
+                        f"raw={preview(call.function.arguments)}")
         item.outcome = ToolResult.error(f"{type(e).__name__}: {e}")
         return item
     tool_name = call.function.name
@@ -304,6 +311,7 @@ async def _prepare_tool_call(
         # 先预检工具名与参数再转后台：否则未知工具 / 参数错误只能作为后台结果异步回报
         invalid = pool.precheck_call(tool_name, tool_args)
         if invalid is not None:
+            _LOGGER.warning(f"[Background Route] precheck rejected {tool_name}: {preview(invalid.content)}")
             item.outcome = invalid
             return item
         bg_id = start_background_task(call, pool, tctx)
@@ -328,8 +336,9 @@ def _preview_diff(item: _PreparedCall) -> list[tuple[str, int, str]] | str:
         if item.tool_name == "write_file":
             return preview_write(item.tool_args["path"], item.tool_args["content"])
         return preview_edit(item.tool_args["path"], item.tool_args["old_text"], item.tool_args["new_text"])
-    except Exception as e:
-        _LOGGER.exception(f"[Diff exception] {e}")
+    except Exception:
+        _LOGGER.exception(f"[Diff] preview failed tool={item.tool_name} "
+                          f"path={item.tool_args.get('path')}")
         return ""
 
 
@@ -429,6 +438,8 @@ async def _run_tools(
                             and tctx.interrupted):
                         item.outcome = ToolResult.cancelled(USER_INTERRUPT_PROMPT)
                     else:
+                        _LOGGER.error(f"[Tool Error] {item.tool_name} raised",
+                                      exc_info=item.exception)
                         raise item.exception
 
                 outcome = item.outcome
@@ -467,6 +478,10 @@ async def _run_tools(
     finally:
         # 未执行的 tool call 补占位：消息历史必须给每个 tool_call_id 一个结果；同一段占位
         # 文案也交给渲染槽，屏上已建好的调用卡才能收到结局（与回放按错误前缀判色的结果一致）
+        missing_ids = [tool_call.get("id", "") for tool_call in tool_calls
+                       if tool_call.get("id", "") not in executed_ids]
+        if missing_ids:
+            _LOGGER.warning(f"[Tool Abort] {len(missing_ids)} tool call(s) never executed: {missing_ids}")
         for tool_call in tool_calls:
             tool_call_id = tool_call.get("id", "")
             if tool_call_id not in executed_ids:

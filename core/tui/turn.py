@@ -14,7 +14,10 @@ import threading
 from collections.abc import Callable
 from typing import Any, Optional
 
+from core.shared.logger import get_logger, preview
 from core.tui.theme import BUSY_PLACEHOLDER, PLACEHOLDER
+
+_LOGGER = get_logger(__name__)
 
 
 class Turn:
@@ -124,9 +127,15 @@ class Turn:
         try:
             work()
         except Exception as exc:
+            _LOGGER.exception(
+                f"[Turn] worker crashed: title={error_title} "
+                f"thread={threading.current_thread().name} "
+                f"error={preview(f'{type(exc).__name__}: {exc}')}")
             self._notify(f"{type(exc).__name__}: {exc}", title=error_title, severity="error")
         finally:
             try:
                 self._call_on_app_thread(self.finish)
             except RuntimeError:
-                pass  # App 已退出
+                _LOGGER.warning(
+                    "[Turn] finish() could not be delivered, app already exited: "
+                    f"thread={threading.current_thread().name}")

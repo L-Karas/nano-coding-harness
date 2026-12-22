@@ -7,8 +7,11 @@ from textual.binding import Binding
 from textual.widgets.option_list import Option
 
 from core.extension import ExtensionInfo, list_extensions, toggle_extension
+from core.shared.logger import get_logger
 from core.tui.screens.base import _entry_row, _ListPickerScreen, _rebuild_options
 from core.tui.theme import ACTIVE_STYLE, DISABLED_TEXT, HOOK_TEXT, INACTIVE_STYLE
+
+_LOGGER = get_logger(__name__)
 
 # 状态后缀 / 颜色：enabled 不显示标签（绿色 ●）；disabled 米黄 ○；error 红色 ○。
 _STATUS_STYLES = {"enabled": ACTIVE_STYLE, "disabled": DISABLED_TEXT,
@@ -111,10 +114,14 @@ class ExtensionsScreen(_ListPickerScreen):
             return
         result = toggle_extension(entry.name)
         if not result.ok:
+            _LOGGER.warning(f"[Extensions] toggle failed: name={entry.name} reason={result.message!r}")
             self.app.notify(result.message, title="⚠️ Extensions", severity="error")
             return
         self._extensions = list_extensions()
         self._reload()
+        if result.warning:
+            _LOGGER.warning(f"[Extensions] enabled but still fails to load: "
+                            f"name={entry.name} detail={result.message!r}")
         self.app.notify(
             result.message,
             title="⚠️ Extensions" if result.warning else "✅ Extensions",

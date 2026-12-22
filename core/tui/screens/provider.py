@@ -18,6 +18,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Static
 from textual.widgets.option_list import Option
 
+from core.shared.logger import get_logger
 from core.tui.theme import SECONDARY_TEXT
 from core.tui.screens.base import (
     _InlineConfirm,
@@ -25,6 +26,8 @@ from core.tui.screens.base import (
     _error_text,
     _field,
 )
+
+_LOGGER = get_logger(__name__)
 
 # 分组 -> (凭证模块, 写入函数名, 删除函数名)；option id 的 "<分组>:" 前缀即本表的键
 _GROUPS: dict[str, tuple[str, str, str]] = {
@@ -201,6 +204,7 @@ class ProviderScreen(_InlineConfirm, _ListPickerScreen):
         try:
             _credential_func(group, configure=True)(provider, api_key)
         except Exception as exc:
+            _LOGGER.exception(f"[Provider] credential save failed: group={group} provider={provider}")
             self.app.notify(f"Failed to configure {provider}: {_error_text(exc)}",
                             title="⚠️ Provider", severity="error")
             return
@@ -236,6 +240,7 @@ class ProviderScreen(_InlineConfirm, _ListPickerScreen):
         try:
             _credential_func(group, configure=False)(provider)
         except Exception as exc:
+            _LOGGER.exception(f"[Provider] credential delete failed: group={group} provider={provider}")
             self.app.notify(f"Failed to delete {provider} config: {_error_text(exc)}",
                             title="⚠️ Provider", severity="error")
             return

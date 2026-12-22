@@ -78,13 +78,14 @@ def load_error_rules(path: Optional[Path] = None) -> RuleTable:
     source = path or DEFAULT_RULES_PATH
     try:
         raw = json.loads(source.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as e:
-        _LOGGER.error(f"[Error Rules] failed to load {source} ({e}), all errors treated as UnRecoverable")
+    except (OSError, json.JSONDecodeError):
+        _LOGGER.exception(f"[Error Rules] failed to load {source}; all errors treated as UnRecoverable")
         _RULES = {}
         return _RULES
     if not isinstance(raw, dict):
         _LOGGER.error(
-            f"[Error Rules] {source} top level must be a provider -> rules object, all errors treated as UnRecoverable")
+            f"[Error Rules] {source} top level is {type(raw).__name__}, expected object; "
+            f"all errors treated as UnRecoverable")
         _RULES = {}
         return _RULES
     _RULES = _parse_rules(raw)

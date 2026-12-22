@@ -5,9 +5,12 @@ from pydantic import Field
 
 from core.config import WORKDIR
 from core.runtime_context import ToolContext
+from core.shared.logger import get_logger, preview
 from core.tools.shell import build_command_invocation, hidden_console_kwargs, start_process
 from core.tools.tool_base import BaseTool
 from core.tools.utils import _to_text
+
+_LOGGER = get_logger(__name__)
 
 DESCRIPTION = (
     "Run a shell command and return its combined stdout/stderr. "
@@ -116,6 +119,7 @@ class Terminal(BaseTool):
             try:
                 await asyncio.wait_for(process.wait(), timeout=120)
             except asyncio.TimeoutError:
+                _LOGGER.warning(f"[Terminal] child ignored SIGTERM for 120s, killed: {preview(self.command)}")
                 process.kill()
                 await process.wait()
             raise

@@ -9,7 +9,7 @@ from core.search_providers import (
     get_search_api_key,
     is_search_provider_enabled,
 )
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.tools.tool_base import BaseTool
 from core.tools.web_search.utils import format_search_result
 
@@ -44,9 +44,12 @@ class WebSearch(BaseTool):
                 if ok:
                     return result
             # Brave Search 已在 /provider 可配置清单里，但尚未实现（不在 _SEARCH_FUNCS 里）
+            _LOGGER.info(f"[WebSearch] all providers failed/skipped, falling back to ddgs: "
+                         f"{preview(self.query)}")
             _, result = await ddgs_search(self.query, self.max_results)
             return result
         except Exception as e:
+            _LOGGER.exception(f"[WebSearch] provider chain aborted: {type(e).__name__}")
             return str(e)
 
 
@@ -88,7 +91,7 @@ async def firecrawl_search(query: str, max_results: int = 10) -> tuple[bool, str
             formated_results = format_search_result(response_json["data"]["web"], provider="Firecrawl")
             return True, formated_results
     except Exception as e:
-        _LOGGER.exception(e)
+        _LOGGER.exception(f"[WebSearch] Firecrawl request raised: {type(e).__name__}")
         return False, str(e)
 
 
@@ -127,7 +130,7 @@ async def tavily_search(query: str, max_results: int = 10) -> tuple[bool, str]:
         else:
             return True, format_search_result(response_json.get("results", []), provider="Tavily")
     except Exception as e:
-        _LOGGER.exception(e)
+        _LOGGER.exception(f"[WebSearch] Tavily request raised: {type(e).__name__}")
         return False, str(e)
 
 
@@ -169,7 +172,7 @@ async def exa_search(query: str, max_results: int = 10) -> tuple[bool, str]:
                 disable_search_provider("Exa")
             return False, response_json.get("error", "")
     except Exception as e:
-        _LOGGER.exception(e)
+        _LOGGER.exception(f"[WebSearch] Exa request raised: {type(e).__name__}")
         return False, str(e)
 
 
@@ -193,7 +196,7 @@ async def ddgs_search(query: str, max_results: int = 10) -> tuple[bool, str]:
             return False, "(No search results)"
         return True, format_search_result(response, "ddgs")
     except Exception as e:
-        _LOGGER.exception(e)
+        _LOGGER.exception(f"[WebSearch] ddgs request raised: {type(e).__name__}")
         return False, str(e)
 
 

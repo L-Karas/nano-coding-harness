@@ -21,9 +21,12 @@ from pydantic import Field
 
 from core.config import WORKDIR
 from core.runtime_context import ToolContext
+from core.shared.logger import get_logger, preview
 from core.tools.file_walk import is_hidden, iter_files, relpath
 from core.tools.ripgrep import has_ripgrep, run_rg
 from core.tools.tool_base import BaseTool
+
+_LOGGER = get_logger(__name__)
 
 DESCRIPTION = (
     "Search for a pattern in files under `path` (a directory, or a single file), returning matching lines with "
@@ -106,6 +109,7 @@ class Grep(BaseTool):
         re.compile(query.pattern)  # 语法错误在分叉前统一报出，两条分支的报错因此一致
 
         if not has_ripgrep():
+            _LOGGER.info("[Grep] ripgrep not found, falling back to python engine")
             matches = await asyncio.to_thread(_search_python, path, query)
             return _format_matches(matches)
 
@@ -163,7 +167,8 @@ def _search_file(path: Path, regex: re.Pattern[str]) -> list[_Match]:
                         return []  # rg 对含 NUL 的文件只报 "binary file matches"，不出记录
                     if regex.search(line):
                         matches.append(_Match(file_path, line_no, _normalize_line(line, line_no)))
-    except OSError:
+    except OSError as e:
+        _LOGGER.warning(f"[Grep] unreadable file skipped: {path} ({type(e).__name__})")
         return []  # 读不了整个文件：与 rg 跳过不可读文件一致，不吐残缺结果
 
     return matches
@@ -209,6 +214,8 @@ async def _search_ripgrep(tctx: ToolContext | None, root: Path,
 
     matches = [match for match in _parse_match(stdout.split("\n"))
                if _keep_match(match, root, query)]
+    if error:
+        _LOGGER.warning(f"[Grep] rg partial failure: rc={returncode} err={preview(error)}")
     return matches, f"(Search incomplete: {error})" if error else None
 
 

@@ -4,6 +4,9 @@ from typing import Optional
 
 from core.config import WORKDIR
 from core.shared.file_io import normalize_newlines
+from core.shared.logger import get_logger
+
+_LOGGER = get_logger(__name__)
 
 DIFF_TOOLS = ("write_file", "edit_file")
 
@@ -20,6 +23,7 @@ def _diff_rows(old: str, new: str, context: int = 3) -> list[tuple[str, int, str
         (kind, 行号, 行) 列表；kind 为 ' ' 上下文 / '-' 删除 / '+' 新增，'-' 用旧行号，其余用新行号。
     """
     if len(old) + len(new) > 200_000:
+        _LOGGER.warning(f"[Diff] preview skipped, content too large: {len(old)}+{len(new)} chars")
         return []
     if old == new:
         return []

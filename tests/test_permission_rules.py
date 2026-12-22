@@ -35,7 +35,7 @@ def test_invalid_json_returns_empty_rules_and_logs_error(tmp_path, monkeypatch):
     logger = MagicMock(); monkeypatch.setattr(permission, "_LOGGER", logger)
     path = tmp_path / ".permissions.json"; path.write_text("{oops", encoding="utf-8")
     assert load_rules(path).terminal == []
-    assert logger.error.called
+    assert logger.exception.called
 
 
 def test_bad_regex_and_bad_action_drop_only_that_entry(tmp_path, monkeypatch):
@@ -83,15 +83,15 @@ def test_empty_known_sections_warn_zero_rules(tmp_path, monkeypatch):
     rules = load_rules(_write(tmp_path, {"terminal": {}, "read_file": {}}))
     assert rules.terminal == [] and rules.external_directory == {}
     messages = [call.args[0] for call in logger.warning.call_args_list]
-    assert any("terminal" in message and "未产出" in message for message in messages)
-    assert any("read_file" in message and "未产出" in message for message in messages)
+    assert any("terminal" in message and "no valid rule" in message for message in messages)
+    assert any("read_file" in message and "no valid rule" in message for message in messages)
 
 
 def test_terminal_without_command_warns(tmp_path, monkeypatch):
     logger = MagicMock(); monkeypatch.setattr(permission, "_LOGGER", logger)
     assert load_rules(_write(tmp_path, {"terminal": {"command": None}})).terminal == []
     messages = [call.args[0] for call in logger.warning.call_args_list]
-    assert any("terminal" in message and "未产出" in message for message in messages)
+    assert any("terminal" in message and "no valid rule" in message for message in messages)
 
 
 def test_read_failure_returns_empty_rules_and_logs_read_error(tmp_path, monkeypatch):
@@ -103,16 +103,18 @@ def test_read_failure_returns_empty_rules_and_logs_read_error(tmp_path, monkeypa
 
     monkeypatch.setattr(Path, "read_text", boom)
     assert load_rules(path).terminal == []
-    message = logger.error.call_args.args[0]
-    assert "读取失败" in message and "PermissionError" in message and "denied" in message
+    assert logger.exception.called
+    message = logger.exception.call_args.args[0]
+    assert "read failed" in message and "all rules ignored" in message
 
 
 def test_json_parse_error_message_carries_exception_type(tmp_path, monkeypatch):
     logger = MagicMock(); monkeypatch.setattr(permission, "_LOGGER", logger)
     path = tmp_path / ".permissions.json"; path.write_text("{oops", encoding="utf-8")
     assert load_rules(path).terminal == []
-    message = logger.error.call_args.args[0]
-    assert "JSON" in message and "JSONDecodeError" in message
+    assert logger.exception.called
+    message = logger.exception.call_args.args[0]
+    assert "JSON" in message and "all rules ignored" in message
 
 
 def test_invalid_section_types_drop_section_with_error(tmp_path, monkeypatch):
@@ -216,4 +218,4 @@ def test_relative_path_cross_drive_falls_back_to_absolute(tmp_path, monkeypatch)
 def test_pattern_table_non_dict_message_says_table(tmp_path, monkeypatch):
     logger = MagicMock(); monkeypatch.setattr(permission, "_LOGGER", logger)
     load_rules(_write(tmp_path, {"read_file": {"path": "nope"}}))
-    assert any("忽略该表" in call.args[0] for call in logger.error.call_args_list)
+    assert any("table ignored" in call.args[0] for call in logger.error.call_args_list)

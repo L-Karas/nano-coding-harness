@@ -16,10 +16,13 @@ from typing import TYPE_CHECKING, Any, Callable, Iterator, Optional
 
 from core.interaction import register_interaction, register_render
 from core.context.message import content_text, is_injected_content
+from core.shared.logger import get_logger
 from core.tui import blocks
 
 if TYPE_CHECKING:  # 仅类型标注：运行时经 duck-typing 访问 ChatApp，避免循环导入
     from core.tui.ui_textual import ChatApp
+
+_LOGGER = get_logger(__name__)
 
 _APP: Optional[ChatApp] = None
 _registered = False  # 端口实现只在首次 attach 时注册（import 无副作用）
@@ -59,6 +62,7 @@ def attach(app: ChatApp) -> Iterator[None]:
     try:
         yield
     finally:
+        _LOGGER.warning("[Interaction] pending ask cancelled on app unmount (answers deny/cancel)")
         app.asks.cancel()  # App 退出/卸载：挂起询问按取消落地，等待线程不会永久阻塞
         _APP = None
 
@@ -93,6 +97,7 @@ def _exec(fn: Callable[[ChatApp], Any]) -> Any:
     try:
         return app.call_from_thread(fn, app)
     except RuntimeError:
+        _LOGGER.warning(f"[Render] dropped, app no longer alive: fn={getattr(fn, '__name__', '?')}")
         return None  # App 退出竞态
 
 
@@ -337,9 +342,13 @@ def _ask_blocking(begin: Callable[[ChatApp, Future[str]], bool], thread_error: s
     try:
         # App 线程不可用 / App 正在退出时 begin 根本没跑，直接返回，不等一个永不落地的 Future
         if not _exec(lambda a: begin(a, future)):
+            _LOGGER.warning(
+                "[Interaction] ask bridge unavailable — returning empty answer (= deny / cancel)")
             return ""
         return future.result()
     except Exception:
+        _LOGGER.exception(
+            "[Interaction] ask bridge failed — returning empty answer (= deny / cancel)")
         return ""
 
 

@@ -11,6 +11,7 @@ right_panel.py（右栏）、commands.py（/ 指令与消息分派）、interact
 
 from __future__ import annotations
 
+import logging
 import signal
 import threading
 from typing import Any, Callable, Optional
@@ -25,6 +26,7 @@ from textual.widgets import Input, OptionList, Static
 import core.tui.render as _render  # run() 把 ChatApp 挂到渲染桥接的 _APP 全局
 from core.context.session import SessionManager
 from core.runtime_state import RUNTIME_STATE, RuntimeState
+from core.shared.logger import get_logger, log_once
 from core.tui.ask import AskState
 from core.tui.board import Board
 from core.tui.commands import _CommandFlow
@@ -37,6 +39,8 @@ from core.tui.right_panel import RightPanel
 from core.tui.theme import DEFAULT_SUBTITLE, DEFAULT_TITLE, SECONDARY_TEXT, TERMINAL_TITLE
 from core.tui.turn import Turn
 from core.tui.widgets import _CommandInput
+
+_LOGGER = get_logger(__name__)
 
 
 class _ChatScreen(Screen):
@@ -391,7 +395,9 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
             return 0
         try:
             return manager.load_session_tokens()
-        except Exception:
+        except Exception as exc:
+            log_once(_LOGGER, logging.WARNING, "tui.footer.session_tokens",
+                     f"[Footer] session token estimate failed, bar shows 0: {exc!r}")
             return 0
 
     # ---------- 输入回合 ----------

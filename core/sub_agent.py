@@ -18,7 +18,7 @@ from core.context.compact import prepare_messages
 from core.context.prompt import build_system_prompt
 from core.runtime_context import AgentRunContext, ToolContext
 from core.runtime_state import DEFAULT_SUBAGENT_ROLE, RUNTIME_STATE
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 MAX_SUB_AGENT_ROUNDS = 500
 _LOGGER = get_logger(__name__)
@@ -92,7 +92,10 @@ async def spawn_subagent(description: str, ctx: AgentRunContext | None = None, g
     agent_id = RUNTIME_STATE.allocate_subagent_id()
     RUNTIME_STATE.register_subagent(agent_id, description, goal, role=role,
                                     model=model_label, thinking_level=thinking_level)
-    _LOGGER.info(f"[Subagent] {agent_id} model: {model_label} @ {thinking_level}")
+    _LOGGER.info(f"[Subagent] {agent_id} start role={role} model={model_label} thinking={thinking_level} "
+                 f"cwd={working_directory or WORKDIR} task={preview(description)}")
+    if not (provider and model_name):
+        _LOGGER.warning(f"[Subagent] {agent_id} no model configured; call will fail until provider/model is set")
 
     # 指名取消句柄：子代理就跑在当前 task 上（局部导入避开 tools ↔ sub_agent 的 import 环）
     from core.background_task import threadsafe_cancel
@@ -101,6 +104,7 @@ async def spawn_subagent(description: str, ctx: AgentRunContext | None = None, g
         RUNTIME_STATE.attach_cancel(agent_id, threadsafe_cancel(task))
 
     work_dir = working_directory or WORKDIR
+    rounds = 0
     try:
         pool = assemble_tool_pool("sub-agent",
                                   enable_experimental=CONFIGMANAGER.config.enable_experimental_tools)
@@ -113,6 +117,7 @@ async def spawn_subagent(description: str, ctx: AgentRunContext | None = None, g
             on_tool_call=lambda _tool_call_id, tool_name, _args: _set_phase(agent_id, "tool", tool_name))
 
         for _ in range(MAX_SUB_AGENT_ROUNDS):
+            rounds += 1
             if ctx:
                 ctx.raise_if_cancelled()
 
@@ -134,9 +139,15 @@ async def spawn_subagent(description: str, ctx: AgentRunContext | None = None, g
             history.append(outcome.assistant_message)
             history.extend(outcome.followup_messages)
             if not outcome.tool_calls:
-                return outcome.assistant_message.get("content") or "(subagent finished without a text conclusion)"
+                conclusion = outcome.assistant_message.get("content")
+                if not conclusion:
+                    _LOGGER.warning(f"[Subagent] {agent_id} finished without a text conclusion (rounds={rounds})")
+                return conclusion or "(subagent finished without a text conclusion)"
 
-        _LOGGER.warning(f"[Subagent] reached {MAX_SUB_AGENT_ROUNDS} rounds without a conclusion")
+        _LOGGER.warning(f"[Subagent] {agent_id} hit {MAX_SUB_AGENT_ROUNDS}-round limit model={model_label}")
         return f"(subagent reached the {MAX_SUB_AGENT_ROUNDS}-round limit without a conclusion)"
+    except Exception:
+        _LOGGER.exception(f"[Subagent] {agent_id} failed after {rounds} round(s)")
+        raise
     finally:
         RUNTIME_STATE.remove_subagent(agent_id)

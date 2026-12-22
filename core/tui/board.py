@@ -19,8 +19,11 @@ from textual.containers import Vertical, VerticalScroll
 from textual.widgets import Markdown, Static
 from textual.widgets.markdown import MarkdownStream
 
+from core.shared.logger import get_logger
 from core.tui.blocks import Block, split_trailing_keycap, strip_keycaps
 from core.tui.cards import _CappedCardBody
+
+_LOGGER = get_logger(__name__)
 
 
 class Board:
@@ -186,10 +189,10 @@ class Board:
         """
 
         async def _guarded() -> None:
-            """执行协程并把异常记为警告日志。"""
+            """执行协程并把异常记入项目日志（不进 Textual dev logger，也不取部件）。"""
             try:
                 await coro
             except Exception:
-                self._scroll().app.log.warning(f"{label} failed", exc_info=True)
+                _LOGGER.exception(f"[Board Stream] {label} failed")
 
         asyncio.get_running_loop().create_task(_guarded())

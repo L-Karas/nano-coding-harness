@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from rich.text import Text
 from textual.app import ComposeResult
@@ -12,6 +13,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, Select, Static, TextArea
 from textual.widgets.option_list import Option
 
+from core.shared.logger import get_logger, log_once
 from core.tui.screens.base import (
     _ArrowNav,
     _InlineConfirm,
@@ -30,6 +32,8 @@ from core.tui.theme import (
     INACTIVE_STYLE,
     _SPINNER_FRAMES,
 )
+
+_LOGGER = get_logger(__name__)
 
 # server 行按连接状态着色：connected 绿 ●；connecting 橙色 spinner（_cursor 轮播）；failed 红 ○；
 # disabled 米黄 ○（与 failed 区分：一个是连接失败，一个是用户主动关闭）
@@ -113,7 +117,9 @@ class MCPServersScreen(_InlineConfirm, _ListPickerScreen):
         try:
             from core.mcp import get_mcp_server_list
             servers = get_mcp_server_list()
-        except Exception:
+        except Exception as exc:
+            log_once(_LOGGER, logging.WARNING, "tui.mcp.status_refresh",
+                     f"[MCP Poll] status refresh failed, keeping stale snapshot: {exc!r}")
             return
         if servers != self._servers:
             self._servers = servers
@@ -186,6 +192,8 @@ class MCPServersScreen(_InlineConfirm, _ListPickerScreen):
             from core.mcp import set_mcp_server_enabled
             ok, message = set_mcp_server_enabled(server, enable)
         except Exception as exc:
+            _LOGGER.exception(
+                f"[MCP Config] enable/disable failed: server={server} target_enabled={enable}")
             self.app.notify(f"Failed to toggle: {_error_text(exc)}", title="⚠️ MCP", severity="error")
             return
         if not ok:
@@ -214,6 +222,7 @@ class MCPServersScreen(_InlineConfirm, _ListPickerScreen):
             from core.mcp import unconfigure_mcp_server
             ok, message = unconfigure_mcp_server(server)
         except Exception as exc:
+            _LOGGER.exception(f"[MCP Config] unconfigure failed: server={server}")
             self.app.notify(f"Failed to remove: {_error_text(exc)}", title="⚠️ MCP", severity="error")
             return
         if not ok:
@@ -391,10 +400,13 @@ class MCPConfigScreen(_ArrowNav, ModalScreen[bool]):
 
     def action_submit(self) -> None:
         """Ctrl+S：组装表单为配置负载交 configure_mcp_server；成功关窗、失败留在窗内。"""
+        # 名字 / 传输类型先取出：失败日志只记这两项（payload 含 headers，绝不入日志）
+        name = self.query_one("#mcp-server-name", Input).value.strip()
+        transport = self.query_one("#mcp-server-type", Select).selection
         try:
             payload = _build_mcp_config(
-                self.query_one("#mcp-server-name", Input).value.strip(),
-                self.query_one("#mcp-server-type", Select).selection,
+                name,
+                transport,
                 self.query_one("#mcp-stdio-command", Input).value.strip(),
                 self.query_one("#mcp-stdio-args", TextArea).text,
                 self.query_one("#mcp-http-url", Input).value.strip(),
@@ -407,6 +419,7 @@ class MCPConfigScreen(_ArrowNav, ModalScreen[bool]):
             from core.mcp import configure_mcp_server
             ok, message = configure_mcp_server(json.dumps(payload, ensure_ascii=False))
         except Exception as exc:
+            _LOGGER.exception(f"[MCP Config] save failed: name={name} transport={transport}")
             self.app.notify(f"Failed to configure: {_error_text(exc)}", title="⚠️ MCP", severity="error")
             return
         if not ok:

@@ -11,6 +11,10 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
+from core.shared.logger import get_logger
+
+_LOGGER = get_logger(__name__)
+
 
 def iter_files(root: Path, skip_hidden_and_ignored: bool = True) -> Iterator[Path]:
     """枚举 `root` 下的文件（不含目录）；`skip_hidden_and_ignored` 时跳过隐藏与 `.gitignore` 命中项。
@@ -24,7 +28,9 @@ def iter_files(root: Path, skip_hidden_and_ignored: bool = True) -> Iterator[Pat
     """
     rules = _IgnoreRules(root) if skip_hidden_and_ignored else None
 
-    for dirpath, dirnames, filenames in os.walk(root):
+    # onerror 默认 None 会静默吞掉权限 / IO 错误（整目录被跳过）：回调只记日志，不影响遍历行为
+    for dirpath, dirnames, filenames in os.walk(
+            root, onerror=lambda e: _LOGGER.warning(f"[FileWalk] dir skipped: {e.filename}: {e.strerror}")):
         rel_dir = relpath(root, dirpath)
         if rules is not None:
             rules.load(rel_dir)
@@ -139,7 +145,12 @@ class _IgnoreRules:
         gitignore = base / ".gitignore"
         if not gitignore.is_file():
             return
-        for line in gitignore.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            text = gitignore.read_text(encoding="utf-8", errors="replace")
+        except OSError as e:  # 只记日志，异常原样上抛（否则一条读不了的规则文件会毫无痕迹）
+            _LOGGER.warning(f"[FileWalk] .gitignore unreadable: {gitignore} ({type(e).__name__})")
+            raise
+        for line in text.splitlines():
             rule = _parse_rule(line, repo_rel)
             if rule is not None:
                 self._rules.append(rule)

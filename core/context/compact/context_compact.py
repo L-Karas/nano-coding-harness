@@ -39,13 +39,13 @@ def log_compact_step(func: Callable) -> Callable:
         @wraps(func)
         async def async_wrapper(*args, **kwargs):
             """异步函数的日志包装。"""
-            _LOGGER.info(f"Running {func.__name__} ...")
+            _LOGGER.debug(f"[Compact] {func.__name__} start (messages={len(args[0]) if args else 'n/a'})")
             try:
                 result = await func(*args, **kwargs)
             except Exception as e:
                 _LOGGER.exception(e)
                 raise
-            _LOGGER.info(f"Finished {func.__name__}.")
+            _LOGGER.debug(f"[Compact] {func.__name__} done")
             return result
 
         return async_wrapper
@@ -53,13 +53,13 @@ def log_compact_step(func: Callable) -> Callable:
     @wraps(func)
     def sync_wrapper(*args, **kwargs):
         """同步函数的日志包装。"""
-        _LOGGER.info(f"Running {func.__name__} ...")
+        _LOGGER.debug(f"[Compact] {func.__name__} start")
         try:
             result = func(*args, **kwargs)
         except Exception as e:
             _LOGGER.exception(e)
             raise
-        _LOGGER.info(f"Finished {func.__name__}.")
+        _LOGGER.debug(f"[Compact] {func.__name__} done")
         return result
 
     return sync_wrapper
@@ -156,6 +156,8 @@ def find_index_to_split(messages: list, reserve_tokens: int) -> int:
         end += 1
 
     # 没有满足需求的划分索引，返回 n，不进行划分
+    _LOGGER.warning(f"[Compact] no split index found (reserve={reserve_tokens}, messages={n}); "
+                    f"all messages will be summarized")
     return n
 
 
@@ -249,6 +251,8 @@ async def compact_history(
     compacted_messages = [
                              Message(role="user", content=f"<compacted_messages>\n{summary}\n</compacted_messages>")
                          ] + tail
+    if not summary:
+        _LOGGER.error("[Compact] summary is empty; history is being replaced by an empty <compacted_messages> block")
     return compacted_messages, True
 
 
@@ -269,6 +273,8 @@ async def prepare_messages(messages: list, ctx: Any = None,
     """
     truncate_large_tool_outputs(messages)
     if CONFIGMANAGER.config.auto_compact:
-        messages[:], _ = await compact_history(messages, ctx, client=client)
+        messages[:], compacted = await compact_history(messages, ctx, client=client)
+        if compacted:
+            _LOGGER.info(f"[Compact] prepare_messages compacted history -> {len(messages)} message(s)")
 
     return messages

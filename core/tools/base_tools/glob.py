@@ -8,9 +8,12 @@ from pydantic import Field
 
 from core.config import WORKDIR
 from core.runtime_context import ToolContext
+from core.shared.logger import get_logger
 from core.tools.file_walk import iter_files, relpath
 from core.tools.ripgrep import has_ripgrep, run_rg
 from core.tools.tool_base import BaseTool
+
+_LOGGER = get_logger(__name__)
 
 DESCRIPTION = (
     "Find files by glob pattern; use `grep` for file contents. Patterns are relative to the working directory "
@@ -65,6 +68,7 @@ class Glob(BaseTool):
             tctx.raise_if_cancelled()
 
         if not has_ripgrep():
+            _LOGGER.info("[Glob] ripgrep not found, falling back to python walk")
             return await asyncio.to_thread(self.run, tctx)
 
         root = _root(tctx)

@@ -4,6 +4,10 @@ from typing import Callable, Optional
 from openai import AsyncStream
 from openai.types.chat import ChatCompletionChunk
 
+from core.shared.logger import get_logger
+
+_LOGGER = get_logger(__name__)
+
 
 async def streaming_message(
         stream: AsyncStream[ChatCompletionChunk],
@@ -23,8 +27,10 @@ async def streaming_message(
     tool_calls: list[dict] = []
     finish_reason = ""
     usage = {}
+    chunks = 0
     try:
         async for chunk in stream:
+            chunks += 1
             if chunk.usage:
                 # completion_tokens_details 部分 provider 不返回（可能为 None）
                 details = chunk.usage.completion_tokens_details
@@ -64,7 +70,15 @@ async def streaming_message(
 
             if choice.finish_reason:
                 finish_reason = choice.finish_reason
+        if not finish_reason:
+            _LOGGER.warning(f"[Stream] ended without finish_reason after {chunks} chunk(s)")
+        if not usage:
+            _LOGGER.warning("[Stream] provider returned no usage; token accounting stays 0")
     finally:
-        await stream.close()
+        try:
+            await stream.close()
+        except Exception as e:
+            _LOGGER.warning(f"[Stream] close failed: {type(e).__name__}: {e}")
+            raise
 
     return content, reasoning, tool_calls, finish_reason, usage

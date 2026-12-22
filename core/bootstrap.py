@@ -10,6 +10,9 @@ import threading
 from pathlib import Path
 
 from core.config import PATHS
+from core.shared.logger import get_logger
+
+_LOGGER = get_logger(__name__)
 
 
 def _config_dirs() -> tuple[Path, ...]:
@@ -82,11 +85,21 @@ def bootstrap() -> None:
         from core.recovery.error_rules import load_error_rules
         from core.skill.skills import scan_skills
 
-        register_builtin_extensions()
-        load_extensions()
-        scan_skills()
-        load_model_registry()
-        load_error_rules()
-        start_cron_scheduler()
+        stage = "builtin_extensions"
+        try:
+            register_builtin_extensions()
+            stage = "extensions"
+            load_extensions()
+            stage = "skills"
+            scan_skills()
+            stage = "model_registry"
+            load_model_registry()
+            stage = "error_rules"
+            load_error_rules()
+            stage = "cron_scheduler"
+            start_cron_scheduler()
+        except Exception:
+            _LOGGER.exception(f"[Bootstrap] stage failed: {stage}")
+            raise
 
         _booted = True

@@ -1,10 +1,15 @@
 """TUI 实用工具（与渲染无关）：环境信息（cwd / git 分支 / 模型状态 / 审批模式）与 / 指令元数据。"""
 
+import logging
 import os
 import subprocess
 from dataclasses import dataclass
 
 from core.config import DEFAULT_APPROVAL_MODE
+from core.shared.logger import get_logger, log_once
+
+# 显式 logger 名：与本仓其他 utils 模块（core/utils.py 等）区分，避免共用同一个日志文件
+_LOGGER = get_logger("tui_utils")
 
 # / 指令元数据（顺序即候选列表顺序，增删指令只改这一处）：(规范值, 匹配别名, 简短说明)
 _SLASH_COMMAND_META: tuple[tuple[str, tuple[str, ...], str], ...] = (
@@ -52,7 +57,9 @@ def working_directory() -> str:
     """
     try:
         return os.getcwd()
-    except OSError:
+    except OSError as exc:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.cwd",
+                 f"[Working Dir] getcwd failed, cwd left empty: {exc!r}")
         return ""
 
 
@@ -96,7 +103,9 @@ def current_git_branch() -> str:
             timeout=3,
         )
         return proc.stdout.strip() if proc.returncode == 0 else ""
-    except Exception:
+    except Exception as exc:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.branch",
+                 f"[Git Branch] detection failed, branch left empty: {exc!r}")
         return ""
 
 
@@ -109,7 +118,9 @@ def current_model_state() -> tuple[str, str, str]:
     try:
         from core.client import shared_model_client
         client = shared_model_client()
-    except Exception:
+    except Exception as exc:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.model_state",
+                 f"[Model State] client unavailable, footer model segment hidden: {exc!r}")
         return "", "", ""
     return (getattr(client, "current_provider", "") or "",
             getattr(client, "current_model", "") or "",
@@ -125,7 +136,9 @@ def current_context_length() -> int:
     try:
         from core.client import shared_model_client
         return int(shared_model_client().load_context_length())
-    except Exception:
+    except Exception as exc:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.context_length",
+                 f"[Model State] context metrics unavailable, bar shows '-- / --': {exc!r}")
         return 0
 
 
@@ -138,7 +151,9 @@ def current_compact_trigger_tokens() -> int:
     try:
         from core.client import shared_model_client
         return int(shared_model_client().compact_trigger_tokens())
-    except Exception:
+    except Exception as exc:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.compact_trigger",
+                 f"[Model State] compact trigger unavailable, compression threshold hidden: {exc!r}")
         return 0
 
 
@@ -151,7 +166,9 @@ def current_auto_compact() -> bool:
     try:
         from core.config import CONFIGMANAGER
         return bool(CONFIGMANAGER.config.auto_compact)
-    except Exception:
+    except Exception as exc:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.auto_compact",
+                 f"[Auto Compact] config unreadable, assuming enabled: {exc!r}")
         return True
 
 
@@ -167,8 +184,13 @@ def current_approval_mode() -> str:
     try:
         from core.config import CONFIGMANAGER
         mode = str(CONFIGMANAGER.config.approval_mode)
-    except Exception:
+    except Exception as exc:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.approval_mode.unreadable",
+                 f"[Approval Mode] unreadable, degrading to {DEFAULT_APPROVAL_MODE}: {exc!r}")
         return DEFAULT_APPROVAL_MODE
+    if mode not in _IMPLEMENTED_APPROVAL_MODES:
+        log_once(_LOGGER, logging.WARNING, "tui.footer.approval_mode.unimplemented",
+                 f"[Approval Mode] mode {mode!r} not implemented, degrading to {DEFAULT_APPROVAL_MODE}")
     return mode if mode in _IMPLEMENTED_APPROVAL_MODES else DEFAULT_APPROVAL_MODE
 
 

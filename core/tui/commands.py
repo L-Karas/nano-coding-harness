@@ -12,6 +12,7 @@ from typing import Any, Optional
 from core.context.message import content_text
 from core.extension import list_extensions as _list_extensions
 from core.runtime_context import AgentInterrupted
+from core.shared.logger import get_logger, preview
 from core.skill import skills as _skills
 from core.template import SKILL_INVOCATION_TEMPLATE
 from core.tui.render import (
@@ -31,6 +32,8 @@ from core.tui.screens import (
     SettingsScreen,
     SkillsScreen,
 )
+
+_LOGGER = get_logger(__name__)
 
 
 class _CommandFlow:
@@ -66,6 +69,7 @@ class _CommandFlow:
             registry = importlib.import_module(module)
             return getattr(registry, getter)()
         except Exception as exc:
+            _LOGGER.exception(f"[Command] registry call failed: {module}.{getter}()")
             self._notify(str(exc), title=title, severity="error")
             return None
 
@@ -173,6 +177,7 @@ class _CommandFlow:
             from core.mcp import get_mcp_server_list
             servers = get_mcp_server_list()
         except Exception as exc:
+            _LOGGER.exception("[Command] /mcp server list unavailable")
             self._notify(str(exc), title="⚠️ MCP Servers", severity="error")
             return
         self.push_screen(MCPServersScreen(servers))
@@ -232,6 +237,9 @@ class _CommandFlow:
         if session is not None:
             self.board.clear()
             render_session_history(session)
+        else:
+            _LOGGER.warning(
+                f"[Session Switch] reload aborted, board left unchanged: sid={session_id or 'current'}")
 
     def _on_session_picked(self, result: tuple[Optional[str], bool]) -> None:
         """处理 SessionPickerScreen 回调。
@@ -304,6 +312,9 @@ class _CommandFlow:
             try:
                 self._manager.add_message({"role": "user", "content": query})
             except Exception as exc:
+                _LOGGER.exception(
+                    "[Session Write] user message not persisted, turn continues: "
+                    f"len={len(query)} preview={preview(query)!r}")
                 self._notify(f"保存会话消息失败：{exc}", title="⚠️ Session Error", severity="error")
         self._handle(query)
 
@@ -337,6 +348,7 @@ class _CommandFlow:
         try:
             compacted = runtime.run_compact()
         except AgentInterrupted:  # 取消统一成 AgentInterrupted
+            _LOGGER.info("[Compact] interrupted by user, history unchanged")
             self._notify("Compaction interrupted — history unchanged.", title="⏹ Compact")
             return
         if not compacted:

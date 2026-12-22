@@ -2,6 +2,9 @@
 from core.extension.api import ExtensionAPI
 from core.extension.protocol import Registration
 import core.extension.dispatcher as dispatcher
+from core.shared.logger import get_logger
+
+_LOGGER = get_logger(__name__)
 
 __all__ = ["commit_extension"]
 

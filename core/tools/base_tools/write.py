@@ -6,7 +6,10 @@ from pydantic import Field
 from core.runtime_context import ToolContext
 from core.shared.diff import resolve_path
 from core.shared.file_io import atomic_write, match_eol, normalize_newlines
+from core.shared.logger import get_logger
 from core.tools.tool_base import BaseTool
+
+_LOGGER = get_logger(__name__)
 
 DESCRIPTION = (
     "Write a whole text file, creating parent directories as needed. `content` replaces the file entirely, "
@@ -68,5 +71,7 @@ async def _read_existing(path: Path) -> str | None:
     try:
         async with aiofiles.open(path, mode="r", encoding="utf-8", newline="") as f:
             return await f.read()
-    except (OSError, UnicodeDecodeError):  # 不存在 / 是目录 / 不可读 / 非 UTF-8
+    except (OSError, UnicodeDecodeError) as e:  # 不存在 / 是目录 / 不可读 / 非 UTF-8
+        if not isinstance(e, FileNotFoundError):  # 不存在是常态（新建文件），只有读不了才值得留痕
+            _LOGGER.warning(f"[Write] existing file unreadable, treated as new: {path} ({type(e).__name__})")
         return None

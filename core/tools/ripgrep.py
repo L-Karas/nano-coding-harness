@@ -7,6 +7,9 @@ import asyncio
 import shutil
 
 from core.runtime_context import ToolContext
+from core.shared.logger import get_logger
+
+_LOGGER = get_logger(__name__)
 
 
 def has_ripgrep() -> bool:
@@ -43,6 +46,7 @@ async def run_rg(args: list[str], tctx: ToolContext | None = None) -> tuple[str,
         try:
             await asyncio.wait_for(process.wait(), timeout=10)
         except asyncio.TimeoutError:
+            _LOGGER.warning("[Ripgrep] rg ignored SIGTERM for 10s, killed")
             process.kill()
             await process.wait()
         raise

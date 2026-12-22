@@ -10,9 +10,12 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 
+from core.shared.logger import get_logger
 from core.tui.ask import CLARIFY_CANCELLED, PERMISSION_DENIED, AskKind, AskRequest
 from core.tui.blocks import permission
 from core.tui.widgets import ClarifyConfirmed
+
+_LOGGER = get_logger(__name__)
 
 
 class _DockInteractions:
@@ -35,6 +38,8 @@ class _DockInteractions:
         直接以拒绝落地 Future，等待线程不会悬挂。
         """
         if not self.asks.open(AskRequest(AskKind.PERMISSION), future):
+            _LOGGER.warning(
+                "[Permission] another ask is pending — new request auto-denied without showing it")
             future.set_result(PERMISSION_DENIED)
             return True
         self.board.add(permission(message, details))
@@ -58,6 +63,7 @@ class _DockInteractions:
         """
         if not self.asks.open(AskRequest(AskKind.CLARIFY, options=tuple(questions),
                                          multi=multi_select), future):
+            _LOGGER.warning("[Clarify] another ask is pending — new request auto-cancelled")
             future.set_result(CLARIFY_CANCELLED)
             return True
         self.ask_panel.sync()

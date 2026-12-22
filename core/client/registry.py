@@ -75,6 +75,8 @@ def _load_custom_registry() -> tuple[dict, dict]:
     global _CUSTOM_PROVIDER_AUTH
 
     if not (PATHS.CUSTOM_MODEL_FILE.exists() and PATHS.CUSTOM_PROVIDER_FILE.exists()):
+        missing = [p.name for p in (PATHS.CUSTOM_MODEL_FILE, PATHS.CUSTOM_PROVIDER_FILE) if not p.exists()]
+        _LOGGER.warning(f"[Registry] custom registry skipped: missing {missing}")
         return {}, {}
 
     _CUSTOM_PROVIDER_AUTH = json.loads(PATHS.CUSTOM_PROVIDER_FILE.read_text(encoding="utf-8"))
@@ -112,8 +114,9 @@ def load_model_registry() -> None:
         _MODEL_LIST |= custom_models  # 自定义同名 provider 覆盖内置
         _PROVIDER_AUTH |= custom_auth
         _LOGGER.info(f"[Registry Models] providers: {list(_MODEL_LIST)}")
-    except Exception as e:
-        _LOGGER.error(f"[Loading Model Error] {e}")
+    except Exception:
+        _LOGGER.exception(f"[Registry] load failed: models={_MODEL_LIST_PATH.name} "
+                          f"auth={PATHS.PROVIDER_AUTH_FILE.name}")
         raise
 
 
@@ -142,8 +145,8 @@ def _update_default_models(provider: str, model: str = "") -> bool:
     if updated:
         try:
             CONFIGMANAGER.save_config()
-        except Exception as e:
-            _LOGGER.error(f"[Update Default Settings Error] {e}")
+        except Exception:
+            _LOGGER.exception("[Registry] save default settings failed")
             raise
     return updated
 
@@ -191,7 +194,7 @@ def configure_provider(provider: str, api_key: str) -> None:
         _write_json(PATHS.PROVIDER_AUTH_FILE, _PROVIDER_AUTH)
         _clear_explicit_client_cache()  # 显式子代理 client 必须拿到新 key
     except Exception as e:
-        _LOGGER.exception(f"[Configure Provider Error] {e}")
+        _LOGGER.exception(f"[Registry] configure provider '{provider}' failed: {type(e).__name__}")
         raise
 
 
@@ -209,8 +212,8 @@ def unconfigure_provider(provider: str) -> None:
     try:
         _PROVIDER_AUTH.pop(provider)
         _write_json(PATHS.PROVIDER_AUTH_FILE, _PROVIDER_AUTH)
-    except Exception as e:
-        _LOGGER.error(f"[Unconfigure Provider Error] {e}")
+    except Exception:
+        _LOGGER.exception(f"[Registry] unconfigure {provider} failed")
         raise
     if _update_default_models(provider):
         _refresh_shared_clients()  # 复位内存中持有已删 key 的 client（见 init_client 空默认分支）
@@ -295,7 +298,7 @@ def login_provider(provider: str, base_url: str, api_key: str = "") -> bool:
         是否注册成功。
     """
     if provider in _MODEL_LIST:
-        _LOGGER.error(f"[Login Provider Error] {provider} exists")
+        _LOGGER.warning(f"[Registry] login rejected: provider '{provider}' already exists")
         return False
     try:
         _CUSTOM_PROVIDER_AUTH[provider] = {"base_url": base_url, "api_key": api_key}
@@ -304,8 +307,8 @@ def login_provider(provider: str, base_url: str, api_key: str = "") -> bool:
         _save_custom_models()
         _PROVIDER_AUTH[provider] = {"api_key": api_key}
         _LOGGER.info(f"[Login Provider] login {provider} success")
-    except Exception as e:
-        _LOGGER.error(f"[Login Provider Error] {e}")
+    except Exception:
+        _LOGGER.exception(f"[Registry] login provider '{provider}' failed")
         return False
     return True
 
@@ -332,10 +335,11 @@ def login_model(
         是否注册成功。
     """
     if provider not in _CUSTOM_PROVIDER_AUTH:
-        _LOGGER.error(f"[Login Model Error] {provider} is not a custom provider")
+        _LOGGER.warning(f"[Registry] login model rejected: '{provider}' is not a custom provider")
         return False
     if context_length <= 0:
-        _LOGGER.error(f"[Login Model Error] {model} context_length must be positive")
+        _LOGGER.warning(f"[Registry] login model rejected: {provider}:{model} "
+                        f"context_length={context_length} <= 0")
         return False
     try:
         _MODEL_LIST[provider]["model_list"][model] = {
@@ -354,8 +358,8 @@ def login_model(
         _save_custom_models()
         _clear_explicit_client_cache()
         _LOGGER.info(f"[Login Model] Login {model}({provider}) success")
-    except Exception as e:
-        _LOGGER.error(f"[Login Model Error] {e}")
+    except Exception:
+        _LOGGER.exception(f"[Registry] login model '{model}' ({provider}) failed")
         return False
     return True
 
@@ -370,7 +374,7 @@ def logout_provider(provider: str) -> bool:
         是否注销成功。
     """
     if provider not in _CUSTOM_PROVIDER_AUTH:
-        _LOGGER.error(f"[Logout Provider Error] {provider} does not exist")
+        _LOGGER.warning(f"[Registry] logout rejected: provider '{provider}' does not exist")
         return False
     try:
         _CUSTOM_PROVIDER_AUTH.pop(provider)
@@ -383,8 +387,8 @@ def logout_provider(provider: str) -> bool:
         else:
             _clear_explicit_client_cache()
         _LOGGER.info(f"[Logout Provider] logout {provider} success")
-    except Exception as e:
-        _LOGGER.error(f"[Logout Provider Error] {e}")
+    except Exception:
+        _LOGGER.exception(f"[Registry] logout provider '{provider}' failed")
         return False
     return True
 
@@ -400,11 +404,11 @@ def logout_model(provider: str, model: str) -> bool:
         是否注销成功。
     """
     if provider not in _CUSTOM_PROVIDER_AUTH:
-        _LOGGER.error(f"[Logout Model Error] {provider} does not exist")
+        _LOGGER.warning(f"[Registry] logout rejected: provider '{provider}' does not exist")
         return False
     model_list = _MODEL_LIST[provider]["model_list"]
     if model not in model_list:
-        _LOGGER.error(f"[Logout Model Error] {model} does not exist")
+        _LOGGER.warning(f"[Registry] logout rejected: model '{model}' not under '{provider}'")
         return False
     try:
         model_list.pop(model)
@@ -414,7 +418,7 @@ def logout_model(provider: str, model: str) -> bool:
         else:
             _clear_explicit_client_cache()
         _LOGGER.info(f"[Logout Model] Logout {model}({provider}) success")
-    except Exception as e:
-        _LOGGER.error(f"[Logout Model Error] {e}")
+    except Exception:
+        _LOGGER.exception(f"[Registry] logout model '{model}' ({provider}) failed")
         return False
     return True

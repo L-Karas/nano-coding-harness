@@ -80,7 +80,8 @@ def test_successful_hook_logs_debug(monkeypatch):
 
     dispatcher.add("before_llm", hook, "ext_a")
     _run("before_llm", BeforeLLMContext(messages=[], tools=[], max_tokens=1))
-    logger.debug.assert_called_once_with("[Extension] ext_a:hook 执行成功 at before_llm")
+    logger.debug.assert_called_once_with(
+        "[Extension Dispatch] ok event=before_llm handler=ext_a:hook decisions_added=0 args_changed=False")
 
 
 def test_failed_hook_does_not_log_success(monkeypatch):

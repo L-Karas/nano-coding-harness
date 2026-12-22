@@ -177,8 +177,10 @@ def load_durable_jobs() -> None:
             job = CronJob(**job_data)
             if not validate_cron(job.cron):
                 SCHEDULED_JOBS[job.id] = job
-    except Exception as e:
-        _LOGGER.warning(f"[Cron] load durable jobs failed: {e}")
+            else:
+                _LOGGER.warning(f"[Cron] skipped durable job {job.id}: invalid cron '{job.cron}'")
+    except Exception:
+        _LOGGER.exception(f"[Cron] load durable jobs failed: {PATHS.CRON_TASK_FILE.name}")
 
 
 def schedule_job(
@@ -255,8 +257,8 @@ def cron_scheduler_loop() -> None:
                             SCHEDULED_JOBS.pop(job.id)
                             if job.durable:
                                 save_durable_jobs()
-                except Exception as e:
-                    _LOGGER.warning(f"[Cron error] {job.id}: {e}")
+                except Exception:
+                    _LOGGER.exception(f"[Cron] match failed for {job.id} '{job.cron}'")
 
 
 def consume_cron_queue() -> list[CronJob]:

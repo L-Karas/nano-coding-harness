@@ -165,6 +165,8 @@ class SessionManager:
             当前会话的非合成用户消息；无当前会话或无消息时返回 None。
         """
         if not self._current_session or not self.session_map[self._current_session].messages:
+            total = len(self.session_map[self._current_session].messages) if self._current_session else 0
+            _LOGGER.warning(f"[Session Fork] no fork source: current={self._current_session!r} total_messages={total}")
             return None
 
         return [message for message in self.session_map[self._current_session].messages
@@ -180,6 +182,8 @@ class SessionManager:
             始终为 True。
         """
         if not messages:
+            old_len = len(self.session_map[self._current_session].messages) if self._current_session in self.session_map else 0
+            _LOGGER.warning(f"[Session Update] empty list rejected; current={self._current_session!r} keeps {old_len} message(s)")
             return True
 
         self.session_map[self._current_session].messages = [as_message(message) for message in messages]
@@ -203,8 +207,8 @@ class SessionManager:
 
         try:
             PATHS.SESSION_INDEX_FILE.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8", newline="\n")
-        except Exception as e:
-            _LOGGER.exception(e)
+        except Exception:
+            _LOGGER.exception(f"[Session Index] write failed: {PATHS.SESSION_INDEX_FILE} ({len(self.session_map)} session(s))")
             return False
         return True
 
@@ -218,18 +222,21 @@ class SessionManager:
             是否写入成功。
         """
         session_path = PATHS.SESSION_DIR / self._current_session
+        message_count = 0
         if not session_path.exists():
             session_path.touch()
         try:
             messages = self.session_map[self._current_session].messages
+            message_count = len(messages)
             if not append:
                 lines = [json.dumps(asdict(message), ensure_ascii=False) for message in messages]
                 session_path.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
             else:
                 with open(session_path, "a", encoding="utf-8", newline="\n") as f:
                     f.write(json.dumps(asdict(messages[-1]), ensure_ascii=False) + "\n")
-        except Exception as e:
-            _LOGGER.exception(e)
+        except Exception:
+            _LOGGER.exception(f"[Session Write] write failed: {session_path.name} append={append} "
+                              f"messages={message_count}")
             return False
 
         return True
@@ -249,7 +256,8 @@ class SessionManager:
         session_path = PATHS.SESSION_DIR / session_id
         session_path.unlink(missing_ok=True)
         self.session_map.pop(session_id)
-        self._update_session_index()
+        if not self._update_session_index():
+            _LOGGER.warning(f"[Session Delete] index rewrite failed after deleting {session_id}")
         return True
 
     def _persist(self, append: bool = False) -> bool:
@@ -264,8 +272,11 @@ class SessionManager:
         if not self._current_session:
             self.new_session()
 
-        self._update_session_messages(append=append)
-        self._update_session_index()
+        if not self._update_session_messages(append=append):
+            pending = len(self.session_map[self._current_session].messages) if self._current_session in self.session_map else 0
+            _LOGGER.error(f"[Session Persist] message write FAILED (append={append}), {pending} message(s) not on disk")
+        if not self._update_session_index():
+            _LOGGER.error(f"[Session Persist] index write FAILED: {PATHS.SESSION_INDEX_FILE}")
         return True
 
     def new_session(self, messages: list[Message] | None = None, title: str = "") -> Session:
@@ -293,8 +304,8 @@ class SessionManager:
                 path.touch()
                 self._update_session_messages(append=False)
                 self._update_session_index()
-        except Exception as e:
-            _LOGGER.exception(f"[Session create] error: {e!r}")
+        except Exception:
+            _LOGGER.exception(f"[Session New] create failed: title={title!r} prefix={len(messages or [])}")
             raise
 
         return self.session_map[self._current_session]
@@ -312,15 +323,21 @@ class SessionManager:
             新会话；无当前会话、message_id 为空或消息不存在时返回 None。
         """
         if not self._current_session or not message_id:
-            _LOGGER.info(f"[Session fork] error: current_session: {self._current_session}, message_id: {message_id}")
+            _LOGGER.warning(f"[Session Fork] rejected: current_session={self._current_session!r} "
+                            f"message_id={message_id!r}")
             return None
 
         for index, message in enumerate(self.session_map[self._current_session].messages):
             if message_id == message.id:
-                _LOGGER.info(f"[Session fork] fork messages len: {index}")
-                return self.new_session(self.session_map[self._current_session].messages[:index],
-                                        title=_fork_title(message.content))
-        _LOGGER.info(f"[Session fork] message not found: {message_id}")
+                source_id = self._current_session
+                forked = self.new_session(self.session_map[self._current_session].messages[:index],
+                                          title=_fork_title(message.content))
+                _LOGGER.info(f"[Session Fork] forked {forked.id} from {source_id} at {message_id}, "
+                             f"prefix={index}, title={forked.title!r}")
+                return forked
+        total = len(self.session_map[self._current_session].messages)
+        _LOGGER.warning(f"[Session Fork] message {message_id} not found in {self._current_session} "
+                        f"({total} message(s))")
         return None
 
     def load_session_list(self) -> list[Session]:
@@ -351,8 +368,8 @@ class SessionManager:
                     session.messages = []
 
             return sessions
-        except Exception as e:
-            _LOGGER.exception(e)
+        except Exception:
+            _LOGGER.exception(f"[Session List] read failed: {PATHS.SESSION_INDEX_FILE}")
 
         return []
 
@@ -376,7 +393,7 @@ class SessionManager:
 
         path = PATHS.SESSION_DIR / self._current_session
         if not path.exists():
-            _LOGGER.error(f"Session file not found: {path}")
+            _LOGGER.error(f"[Session Load] session file not found: {path} (session={self._current_session})")
             return None
 
         try:
@@ -387,8 +404,8 @@ class SessionManager:
                 for line in content_lines if line.strip()  # 容错：跳过空行
             ]
             return self.session_map[self._current_session]
-        except Exception as e:
-            _LOGGER.exception(e)
+        except Exception:
+            _LOGGER.exception(f"[Session Load] read failed: {path} (session={self._current_session})")
             return None
 
 

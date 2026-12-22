@@ -24,8 +24,11 @@ from textual.widget import Widget
 from textual.widgets import Input, Select, Static, Switch
 
 from core.config import AgentConfig, AgentConfigManager, ApprovalMode
+from core.shared.logger import get_logger
 from core.tui.screens.base import _ArrowNav, _error_text, _model_row_text
 from core.tui.screens.model import _EFFORT_LEVELS
+
+_LOGGER = get_logger(__name__)
 
 # 模型下拉字段（值为 'provider:model'）；分组顺序即表单顺序
 _MODEL_FIELDS = ("default_model", "default_sub_model", "default_fallback_model")
@@ -227,6 +230,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
             options = _model_options(get_model_list())
         except Exception as exc:
             options = []
+            _LOGGER.exception("[Settings] model list unavailable, model dropdowns left empty")
             self.app.notify(f"Cannot load model list: {_error_text(exc)}", title="⚠️ Settings")
         by_model: dict[str, tuple[str, str]] = {}  # 裸模型名 → 首个 (provider, model)（旧值迁移用）
         by_key: dict[str, tuple[str, str]] = {}
@@ -421,6 +425,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
             config = AgentConfig(**self._values())
             AgentConfigManager(config).save_config()
         except Exception as exc:
+            _LOGGER.exception("[Settings] save failed: AgentConfig validation or write_config error")
             self.app.notify(f"Settings not saved: {_error_text(exc)}",
                             title="⚠️ Settings", severity="error")
             return

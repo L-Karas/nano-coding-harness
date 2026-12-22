@@ -80,7 +80,7 @@ class MemoryManager:
         data.pop("scope", None)  # 目录是唯一事实来源：旧文件若带 scope 也不采信
         memory = Memory(**data, scope=scope)
         if path.stem != memory.id:
-            _LOGGER.warning(f"Memory file {path} contains id {memory.id}.")
+            _LOGGER.warning(f"[Memory Load] file name {path.name} != embedded id {memory.id} (scope={scope})")
         return memory
 
     def create_memory(
@@ -133,7 +133,9 @@ class MemoryManager:
                 f.write(json.dumps(data, indent=4, ensure_ascii=False))
             return f"[Memory created] id: {memory.id} (scope: {memory.scope})"
         except Exception as e:
-            _LOGGER.error(f"Memory save error: {e}")
+            _LOGGER.exception(f"[Memory Create] write failed: {path} "
+                              f"(scope={memory.scope}, {len(memory.content)} chars)")
+            _LOGGER.warning(f"[Memory Create] {memory.id} remains in cache only (not on disk)")
             raise Exception(f"Memory create error: {e}")
 
     def load_memory(self, id: str) -> Optional[Memory]:
@@ -153,7 +155,7 @@ class MemoryManager:
             if path.exists():
                 return self._load_memory_file(path, scope)
 
-        _LOGGER.info(f"Memory {id} load error: memory {id} does not exist.")
+        _LOGGER.warning(f"[Memory Load] {id} not found in local/global")
         return None
 
     def load_memories(self) -> list[Memory]:
@@ -166,6 +168,7 @@ class MemoryManager:
             已加载的记忆列表；两个目录都不存在或都没有 JSON 时返回空列表。
         """
         self.memories.clear()
+        scope_counts = {"global": 0, "local": 0}
         for scope in ("global", "local"):
             directory = self._dir_for_scope(scope)
             if not directory.exists():
@@ -173,17 +176,19 @@ class MemoryManager:
             for path in directory.glob("*.json"):
                 try:
                     memory = self._load_memory_file(path, scope)
-                except Exception as e:
-                    _LOGGER.error(f"Memory {path} load error: {e}")
+                except Exception:
+                    _LOGGER.exception(f"[Memory Load] skipping unreadable file {path} (scope={scope})")
                     continue
+                scope_counts[scope] += 1
                 if memory.id in self.memories:
                     if memory.id not in self._warned_duplicate_ids:
-                        _LOGGER.warning(
-                            f"Memory {memory.id} exists in both scopes; using {scope} from {path}.")
+                        _LOGGER.warning(f"[Memory Load] duplicate id {memory.id} in both scopes; "
+                                        f"{scope} wins ({path.name})")
                         self._warned_duplicate_ids.add(memory.id)
                 self.memories[memory.id] = memory
 
-        _LOGGER.info(f"Memory load success: {len(self.memories)} memories.")
+        _LOGGER.info(f"[Memory Load] loaded {len(self.memories)} memor(y/ies): "
+                     f"global={scope_counts['global']} local={scope_counts['local']}")
         return list(self.memories.values())
 
     def delete_memory(self, id: str) -> bool:
@@ -203,12 +208,12 @@ class MemoryManager:
             found = True
             try:
                 path.unlink()
-            except Exception as e:
-                _LOGGER.error(f"Memory {id} delete error: {e}")
+            except Exception:
+                _LOGGER.exception(f"[Memory Delete] unlink failed: {path} (id={id}, scope={scope})")
                 return False
 
         if not found:
-            _LOGGER.info(f"Memory {id} delete error: memory {id} does not exist.")
+            _LOGGER.warning(f"[Memory Delete] {id} not found in local/global; nothing deleted")
             return False
         self.memories.pop(id, None)
         return True

@@ -127,6 +127,7 @@ class TurnRunner:
             else:
                 task.get_loop().call_soon_threadsafe(cancel_all)
         except RuntimeError:
+            _LOGGER.warning("[Interrupt] delivery failed: turn loop closed")
             return False
 
         return True

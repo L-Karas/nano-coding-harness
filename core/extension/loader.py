@@ -63,6 +63,7 @@ def load_extensions(directory: Path | None = None) -> None:
     try:
         target = directory or PATHS.EXTENSION_DIR
         if not target.exists():
+            _LOGGER.info(f"[Extension Load] extension dir not found, nothing to load: {target}")
             _LOADED = True
             return
 
@@ -104,7 +105,8 @@ def load_extensions(directory: Path | None = None) -> None:
             try:
                 events = _load_extension(folder)
             except Exception:
-                _LOGGER.exception(f"[Extension] 加载失败，已隔离: {folder.name}")
+                _LOGGER.exception(
+                    f"[Extension Load] load failed, extension isolated: {folder.name}")
                 _LOAD_ERRORS[folder.name] = "load failed"
                 _record(folder, manifest.description, enabled=False,
                         detail=_failure_detail(manifest.enabled, "load failed"), error=True)
@@ -119,6 +121,9 @@ def load_extensions(directory: Path | None = None) -> None:
             _record(folder, manifest.description, enabled=manifest.enabled, events=events)
         _LOADED = True
     except Exception:
+        _LOGGER.exception(
+            f"[Extension Load] scan aborted, _LOADED reset for retry: "
+            f"{directory or PATHS.EXTENSION_DIR}")
         _LOADED = False
         raise
     finally:
@@ -176,6 +181,7 @@ def _apply_enabled(
     """
     entry = _entry(name)
     if entry is None:
+        _LOGGER.warning(f"[Extension Toggle] name={name} rejected: registry entry missing")
         return ToggleResult(
             False,
             f"Extension '{name}' was not loaded in this session; restart to load it",
@@ -184,7 +190,8 @@ def _apply_enabled(
     try:
         _write_manifest(folder / "extension.json", data)
     except Exception as exc:  # 文件系统 / 编码错误都回滚，不能让 UI 动作抛穿
-        _LOGGER.error(f"[Extension] 写入清单失败 {name}: {exc!r}")
+        _LOGGER.exception(
+            f"[Extension Manifest] write failed name={name} path={folder / 'extension.json'}")
         return ToggleResult(False, f"Failed to save extension state: {exc}")
 
     events = entry.events
@@ -237,20 +244,26 @@ def _manifest_state(folder: Path) -> _ManifestState:
     """
     manifest = folder / "extension.json"
     if not manifest.exists():
-        _LOGGER.info(f"[Extension] 缺少 extension.json，跳过: {folder.name}")
+        _LOGGER.warning(
+            f"[Extension Manifest] extension.json missing, folder skipped: {folder.name}")
         return _ManifestState("missing extension.json", "", False, {})
     try:
         data = json.loads(manifest.read_text(encoding="utf-8"))
     except Exception:
-        _LOGGER.error(f"[Extension] extension.json 解析失败，跳过: {folder.name}")
+        _LOGGER.exception(
+            f"[Extension Manifest] extension.json parse failed, folder skipped: {folder.name}")
         return _ManifestState("invalid extension.json", "", False, {})
     if not isinstance(data, dict):
-        _LOGGER.error(f"[Extension] extension.json 不是对象，跳过: {folder.name}")
+        _LOGGER.error(
+            f"[Extension Manifest] extension.json must be object, got {type(data).__name__}, "
+            f"folder skipped: {folder.name}")
         return _ManifestState("invalid extension.json", "", False, {})
     description = _manifest_description(data.get("description"), folder.name)
     enabled = data.get("enabled") is True
     if not enabled:
-        _LOGGER.debug(f"[Extension] enabled 不是严格 True，注册后不派发: {folder.name}")
+        _LOGGER.debug(
+            f"[Extension Load] enabled is not exactly True, registered but not dispatched: "
+            f"{folder.name}")
     return _ManifestState(None, description, enabled, data)
 
 
@@ -267,7 +280,8 @@ def _manifest_description(value: object, folder_name: str) -> str:
     if value is None:
         return ""
     if not isinstance(value, str):
-        _LOGGER.warning(f"[Extension] description 不是字符串，忽略: {folder_name}")
+        _LOGGER.warning(
+            f"[Extension Manifest] description is not a string, ignored: {folder_name}")
         return ""
     return " ".join(value.split())
 
@@ -333,7 +347,7 @@ def _load_extension(folder: Path) -> list[str] | None:
 
         register = getattr(module, "register", None)
         if not callable(register):
-            _LOGGER.info(f"[Extension] 缺少可调用 register，跳过: {folder.name}")
+            _LOGGER.warning(f"[Extension Load] no callable register(api), folder skipped: {folder.name}")
             return None
         if inspect.iscoroutinefunction(register):
             raise TypeError("register(api) 必须是同步函数")
@@ -345,7 +359,8 @@ def _load_extension(folder: Path) -> list[str] | None:
                 result.close()
             raise TypeError("register(api) 必须是同步函数")
         registered = commit_extension(api, module_name)
-        _LOGGER.info(f"[Extension] 加载成功: {folder.name}（注册 {len(registered)} 个回调）")
+        _LOGGER.info(
+            f"[Extension Load] loaded {folder.name} (registered {len(registered)} callback(s))")
         return [registration.event for registration in registered]
     except Exception:
         _purge_modules(module_name)

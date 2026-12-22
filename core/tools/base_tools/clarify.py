@@ -2,7 +2,10 @@ from pydantic import Field
 
 from core.interaction import ask_clarify
 from core.runtime_context import ToolContext
+from core.shared.logger import get_logger
 from core.tools.tool_base import BaseTool
+
+_LOGGER = get_logger(__name__)
 
 MAX_OPTIONS = 4
 DESCRIPTION = (
@@ -40,4 +43,8 @@ class Clarify(BaseTool):
         Returns:
             用户选择的答案；无 UI 或取消时返回 "[User cancelled]"。
         """
-        return ask_clarify(self.options, self.multi_select) or "[User cancelled]"
+        answer = ask_clarify(self.options, self.multi_select)
+        if not answer:  # 无 UI / 用户 Esc / 交互端口异常都塌缩成同一个占位符，留痕才能区分
+            _LOGGER.info(f"[Clarify] no answer: {len(self.options)} options, "
+                         f"multi_select={self.multi_select} -> placeholder")
+        return answer or "[User cancelled]"

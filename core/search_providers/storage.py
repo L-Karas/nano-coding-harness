@@ -27,11 +27,11 @@ def load_api_keys() -> dict[str, dict]:
         return {}
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
-        _LOGGER.error(f"[Web Search Auth] failed to read {path}: {exc}")
+    except (OSError, json.JSONDecodeError):
+        _LOGGER.exception(f"[Web Search Auth] failed to read {path}; treating as empty credentials")
         return {}
     if not isinstance(data, dict):
-        _LOGGER.error(f"[Web Search Auth] {path} is not a JSON object; ignoring")
+        _LOGGER.error(f"[Web Search Auth] {path} top level is {type(data).__name__}, expected object; ignoring")
         return {}
     return data
 

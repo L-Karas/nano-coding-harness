@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from typing import Optional
 
 from rich.text import Text
@@ -11,6 +12,7 @@ from textual.screen import ModalScreen
 from textual.widgets import Input, OptionList, Select, Static, Switch
 from textual.widgets.option_list import Option
 
+from core.shared.logger import get_logger, log_once
 from core.tui.theme import SECONDARY_TEXT
 from core.tui.screens.base import (
     _ArrowNav,
@@ -21,6 +23,8 @@ from core.tui.screens.base import (
     _model_row_text,
     _rebuild_options,
 )
+
+_LOGGER = get_logger(__name__)
 
 
 def _custom_provider_names(screen: ModalScreen) -> list[str]:
@@ -36,6 +40,7 @@ def _custom_provider_names(screen: ModalScreen) -> list[str]:
         from core.client import get_provider_list
         return [provider for provider, _configured in get_provider_list(custom_provider=True)]
     except Exception as exc:
+        _LOGGER.exception("[Login] custom provider list unavailable")
         screen.app.notify(f"Cannot load custom providers: {_error_text(exc)}",
                           title="⚠️ Login", severity="error")
         return []
@@ -161,6 +166,9 @@ class RegisterProviderScreen(_ArrowNav, ModalScreen[None]):
             from core.client import login_provider
             ok = login_provider(name, base_url, api_key)
         except Exception as exc:
+            _LOGGER.exception(
+                f"[Login] provider register failed: name={name} base_url={base_url} "
+                f"key_len={len(api_key)}")
             self.app.notify(f"Failed to register {name}: {_error_text(exc)}",
                             title="⚠️ Login", severity="error")
             return
@@ -256,6 +264,9 @@ class RegisterModelScreen(_ArrowNav, ModalScreen[None]):
                 max_output=max_output,
             )
         except Exception as exc:
+            _LOGGER.exception(
+                f"[Login] model register failed: {provider}:{model} "
+                f"context_length={context_length} max_output={max_output}")
             self.app.notify(f"Failed to register {model}: {_error_text(exc)}",
                             title="⚠️ Login", severity="error")
             return

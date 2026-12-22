@@ -7,6 +7,11 @@ loader 登记外部扩展（含未启用原因），builtin 注册入口登记�
 from dataclasses import dataclass
 from typing import Iterable, Literal
 
+from core.shared.logger import get_logger
+
+# 显式名：__name__ 取末段会得到 "registry"，与 core/client/registry.py 共用 registry.log
+_LOGGER = get_logger("extension_registry")
+
 Origin = Literal["user", "builtin"]
 ExtensionStatus = Literal["enabled", "disabled", "error"]
 

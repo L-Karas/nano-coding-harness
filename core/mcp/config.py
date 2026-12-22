@@ -24,7 +24,11 @@ def read_config() -> dict:
     """
     if not PATHS.MCP_CONFIG_FILE.exists():
         raise FileNotFoundError(f"MCP server config file not found at {PATHS.MCP_CONFIG_FILE}")
-    return json.loads(PATHS.MCP_CONFIG_FILE.read_text(encoding="utf-8"))
+    try:
+        return json.loads(PATHS.MCP_CONFIG_FILE.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        _LOGGER.exception(f"[MCP Config] invalid JSON: {PATHS.MCP_CONFIG_FILE}")
+        raise
 
 
 def validate_config(configs: dict) -> None:
@@ -39,11 +43,11 @@ def validate_config(configs: dict) -> None:
     if not configs:
         raise ValueError("MCP server config empty")
     if not isinstance(configs, dict):
-        _LOGGER.warning(f"MCP server config type invalid: {type(configs)}")
+        _LOGGER.warning(f"[MCP Config] invalid config object type={type(configs).__name__}")
         raise ValueError("MCP server config invalid")
     servers = configs.get("mcpServers")
     if not isinstance(servers, dict):
-        _LOGGER.warning(f"MCP server config type invalid: {type(servers)}")
+        _LOGGER.warning(f"[MCP Config] invalid mcpServers type={type(servers).__name__}")
         raise ValueError("MCP server config invalid")
     for server_name, server_config in servers.items():
         # 与 transport.build_server_params 同源：必填键齐全、可选键 / enabled 之外无多余键才算合法
@@ -54,7 +58,9 @@ def validate_config(configs: dict) -> None:
         if valid and "enabled" in server_config and not isinstance(server_config["enabled"], bool):
             valid = False
         if not valid:
-            _LOGGER.warning(f"MCP server config type invalid: {server_name}={server_config}")
+            _LOGGER.warning(
+                f"[MCP Config] invalid server entry name={server_name} "
+                f"keys={sorted(keys)} transport={transport_type}")
             raise ValueError("MCP server config invalid")
 
 
@@ -94,8 +100,11 @@ def configure_mcp_server(mcp_configs: str) -> tuple[bool, str]:
         configs["mcpServers"] = servers
         _save_config(configs)
         return True, "Configured MCP Servers"
+    except (ValueError, json.JSONDecodeError) as e:
+        _LOGGER.warning(f"[MCP Config] configure rejected: {e}")
+        return False, str(e)
     except Exception as e:
-        _LOGGER.warning(f"[MCP] server config invalid: {e}")
+        _LOGGER.exception("[MCP Config] configure failed")
         return False, str(e)
 
 
@@ -113,6 +122,8 @@ def set_mcp_server_enabled(mcp_server_name: str, enabled: bool) -> tuple[bool, s
         configs = read_config()
         servers = configs.get("mcpServers", {})
         if mcp_server_name not in servers:
+            _LOGGER.warning(
+                f"[MCP Config] enable/disable rejected, unknown server={mcp_server_name}")
             return False, f"MCP server {mcp_server_name} not found"
         server_config = dict(servers[mcp_server_name])
         if enabled:
@@ -125,7 +136,9 @@ def set_mcp_server_enabled(mcp_server_name: str, enabled: bool) -> tuple[bool, s
         _save_config(configs)
         return True, f"{action} MCP server '{mcp_server_name}'"
     except Exception as e:
-        _LOGGER.warning(f"[MCP] set server enabled error: {e}")
+        _LOGGER.warning(
+            f"[MCP Config] set enabled failed server={mcp_server_name} "
+            f"err={type(e).__name__}: {e}", exc_info=True)
         return False, f"Set mcp server state error: {e}"
 
 
@@ -142,12 +155,15 @@ def unconfigure_mcp_server(mcp_server_name: str) -> tuple[bool, str]:
         configs = read_config()
         servers = configs.get("mcpServers", {})
         if mcp_server_name not in servers:
+            _LOGGER.warning(f"[MCP Config] unconfigure rejected, unknown server={mcp_server_name}")
             return False, f"MCP server {mcp_server_name} not found"
         servers.pop(mcp_server_name)
         _save_config(configs)
         return True, "Unconfigured MCP Servers"
     except Exception as e:
-        _LOGGER.warning(f"[MCP] unconfigure server error: {e}")
+        _LOGGER.warning(
+            f"[MCP Config] unconfigure failed server={mcp_server_name} "
+            f"err={type(e).__name__}: {e}", exc_info=True)
         return False, f"Unconfigure mcp server error: {e}"
 
 

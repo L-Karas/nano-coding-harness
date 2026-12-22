@@ -87,7 +87,9 @@ async def _stdio_client(server: StdioServerParameters):
         PATHS.LOG_DIR.mkdir(parents=True, exist_ok=True)
         errlog = open(PATHS.LOG_DIR / "mcp-stderr.log", "a", encoding="utf-8", errors="replace")
     except OSError as e:  # 落盘失败不能拖累建连：宁丢服务端 stderr，也要连得上
-        _LOGGER.warning(f"[MCP] stdio stderr log unavailable, discarding server stderr: {e!r}")
+        _LOGGER.warning(
+            f"[MCP Transport] stderr log unavailable ({e!r}), falling back to devnull; "
+            f"all stdio server stderr will be discarded")
         errlog = open(os.devnull, "w", encoding="utf-8")
     with errlog:
         async with _mcp_stdio.stdio_client(server, errlog=errlog) as streams:

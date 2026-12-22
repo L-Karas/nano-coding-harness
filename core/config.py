@@ -4,7 +4,9 @@ from pathlib import Path
 from typing import Literal, Optional
 
 import dotenv
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
+
+from core.shared.logger import get_logger
 
 dotenv.load_dotenv()
 
@@ -133,6 +135,8 @@ class Paths:
 
 
 PATHS: Paths = Paths.resolve(DEFAULT_MODE)
+# logger 只能在这里拿：get_logger() 会在函数体内读 PATHS，放在 PATHS 之前会 ImportError
+_LOGGER = get_logger(__name__)
 
 # 工具审批策略；下拉选项的取值即这里的字面量（顺序即表单顺序）
 ApprovalMode = Literal["LLM", "Decision Model", "Manual", "Yolo"]
@@ -246,6 +250,7 @@ class AgentConfigManager:
         """把当前配置写入 settings 文件并同步运行中的单例。"""
         setting_json = self.config.model_dump_json(ensure_ascii=False, indent=4)
         PATHS.HARNESS_SETTING_FILE.write_text(setting_json, encoding="utf-8")
+        _LOGGER.info(f"[Config] saved {PATHS.HARNESS_SETTING_FILE.name} ({len(setting_json)}B)")
         CONFIGMANAGER.config = self.config  # 同步运行中的单例；消费方持有 manager 引用，需改属性而非重新绑定
 
     @classmethod
@@ -256,10 +261,15 @@ class AgentConfigManager:
             配置管理器实例。
         """
         if not PATHS.HARNESS_SETTING_FILE.exists():
+            _LOGGER.warning(f"[Config] {PATHS.HARNESS_SETTING_FILE} missing; using defaults")
             return cls(config=AgentConfig())
 
-        raw = json.loads(PATHS.HARNESS_SETTING_FILE.read_text(encoding="utf-8"))
-        return cls(config=AgentConfig.model_validate(raw))
+        try:
+            raw = json.loads(PATHS.HARNESS_SETTING_FILE.read_text(encoding="utf-8"))
+            return cls(config=AgentConfig.model_validate(raw))
+        except (json.JSONDecodeError, ValidationError, OSError):
+            _LOGGER.exception(f"[Config] parse failed: {PATHS.HARNESS_SETTING_FILE}")
+            raise
 
 
 CONFIGMANAGER = AgentConfigManager.load_config()
