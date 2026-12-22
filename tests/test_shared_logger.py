@@ -2,6 +2,7 @@
 import logging
 from pathlib import Path
 
+from core.config import PATHS
 from core.shared.logger import get_logger, log_once, preview
 
 
@@ -28,7 +29,8 @@ def test_preview_never_raises_on_hostile_repr():
     assert preview(Boom()) == "<unpreviewable Boom>"
 
 
-def test_log_once_writes_only_first_message():
+def test_log_once_writes_only_first_message(tmp_path, monkeypatch):
+    monkeypatch.setattr(PATHS, "LOG_DIR", tmp_path)  # 不在真实的 log/ 目录里留测试产物
     logger = get_logger("preview_log_once_probe")  # logger 不 propagate，直接读它自己的文件
     key = "test.shared_logger.once"
     log_once(logger, logging.WARNING, key, "first only")
