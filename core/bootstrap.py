@@ -79,12 +79,14 @@ def bootstrap() -> None:
         from core.cron_scheduler import start_cron_scheduler
         from core.extension.builtin import register_builtin_extensions
         from core.extension.loader import load_extensions
+        from core.recovery.error_rules import load_error_rules
         from core.skill.skills import scan_skills
 
         register_builtin_extensions()
         load_extensions()
         scan_skills()
         load_model_registry()
+        load_error_rules()
         start_cron_scheduler()
 
         _booted = True

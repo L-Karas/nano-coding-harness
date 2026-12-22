@@ -1,0 +1,37 @@
+{
+    "Deepseek": {
+        "40": "UnRecoverable",
+        "422": "UnRecoverable",
+        ".*": "RateLimit"
+    },
+    "Qwen": {
+        "(?=.*429)(?=.*bill)": "UnRecoverable",
+        "429": "RateLimit",
+        "50[03]": "RateLimit",
+        "40": "UnRecoverable",
+        "430": "UnRecoverable",
+        ".*": "UnRecoverable"
+    },
+    "Z.AI": {
+        "(?=.*429)(?=.*130[25])": "RateLimit",
+        "429": "UnRecoverable",
+        "(?=.*400)(?=.*1261)": "PromptTooLong",
+        "400": "UnRecoverable",
+        "401|403|500": "UnRecoverable",
+        ".*": "UnRecoverable"
+    },
+    "Kimi": {
+        "40[01]": "UnRecoverable",
+        ".*": "RateLimit"
+    },
+    "Xiaomi MiMo": {
+        "429|500|503": "RateLimit",
+        "400|401|402|403|404|421": "UnRecoverable",
+        ".*": "UnRecoverable"
+    },
+    "Xiaomi MiMo Token Plan": {
+        "429|500|503": "RateLimit",
+        "400|401|402|403|404|421": "UnRecoverable",
+        ".*": "UnRecoverable"
+    }
+}

@@ -22,4 +22,5 @@ skills-lock.json
 !/core/**/*.py
 !/core/tui/app.css
 !/core/client/models.json
+!/core/recovery/error_rules.json
 !.gitattributes

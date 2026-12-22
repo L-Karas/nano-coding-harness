@@ -1,23 +1,14 @@
-"""
-Error recovery
-"""
+"""错误恢复：按错误类型分发处理方法，可恢复错误指数退避重试。"""
 import asyncio
 import random
-from enum import Enum
-from typing import Callable
+from typing import Awaitable, Callable
 
 from core.client import shared_model_client
 from core.config import CONFIGMANAGER
+from core.recovery.error_rules import ErrorType, classify
 from core.shared.logger import get_logger
 
 _LOGGER = get_logger(__name__)
-
-
-class ErrorType(Enum):
-    RateLimit = "rate limit"
-    ModelOverload = "model overload"
-    PromptTooLong = "prompt too long"
-    UnRecoverable = "unrecoverable"
 
 
 class RecoveryState:
@@ -45,57 +36,52 @@ def retry_delay(attempt: int) -> float:
 
 
 def get_error_type(error: Exception, provider: str = "") -> ErrorType:
-    """按异常文本与 provider 分类错误；provider 空时取主 client 的当前 provider。
+    """按异常文本与 provider 查外部规则表分类错误；provider 空时取主 client 的当前 provider。
 
     Args:
         error: 捕获到的异常。
         provider: 提供方名称；空字符串表示自动取当前主模型。
 
     Returns:
-        错误类型。
+        错误类型；规则表无匹配时一律 UnRecoverable。
     """
-    error_msg = str(error).lower().strip()
     current_provider = provider or shared_model_client().current_provider
+    return classify(current_provider, str(error))
 
-    if current_provider == "Deepseek":
-        if "40" in error_msg or "422" in error_msg:
-            return ErrorType.UnRecoverable
-        return ErrorType.RateLimit
-    elif current_provider == "Qwen":
-        if "40" in error_msg:
-            return ErrorType.UnRecoverable
-        if "429" in error_msg:
-            if "bill" in error_msg:
-                return ErrorType.UnRecoverable
-            return ErrorType.RateLimit
-        if "430" in error_msg:
-            return ErrorType.UnRecoverable
-        # 该错误码绝大多数解决方案为重试
-        if "500" in error_msg or "503" in error_msg:
-            return ErrorType.RateLimit
-    elif current_provider == "Z.AI":
-        if "429" in error_msg:
-            if "1302" in error_msg or "1305" in error_msg:
-                return ErrorType.RateLimit
-            return ErrorType.UnRecoverable
-        if "400" in error_msg:
-            if "1261" in error_msg:
-                return ErrorType.PromptTooLong
-            return ErrorType.UnRecoverable
-        if any(code in error_msg for code in ("401", "403", "500")):
-            return ErrorType.UnRecoverable
-    elif current_provider == "Kimi":
-        if "400" in error_msg or "401" in error_msg:
-            return ErrorType.UnRecoverable
-        return ErrorType.RateLimit
-    elif current_provider in ("Xiaomi MiMo", "Xiaomi MiMo Token Plan"):
-        if any(code in error_msg for code in ("400", "401", "402", "403", "404", "421")):
-            return ErrorType.UnRecoverable
-        if any(code in error_msg for code in ("429", "500", "503")):
-            return ErrorType.RateLimit
 
-    # MiniMax / Tencent 暂无分类规则：与未知 provider 一样按不可恢复处理
-    return ErrorType.UnRecoverable
+async def _handle_retry(error: Exception, attempt: int) -> None:
+    """可恢复错误：按退避时间睡一觉，返回后由重试循环继续下一次调用。
+
+    Args:
+        error: 捕获到的异常。
+        attempt: 重试序号（0 起始）。
+    """
+    delay = retry_delay(attempt)
+    _LOGGER.info(
+        f"[Access rate limit] retry {attempt + 1}/{CONFIGMANAGER.config.max_retries} after {delay:.1f}s")
+    await asyncio.sleep(delay)
+
+
+async def _handle_raise(error: Exception, attempt: int) -> None:
+    """终态错误：原样上抛（保留原回溯），不再重试。
+
+    Args:
+        error: 捕获到的异常。
+        attempt: 重试序号（0 起始，未使用）。
+
+    Raises:
+        Exception: 传入的 error 本身。
+    """
+    raise error
+
+
+# 错误类型 -> 处理方法：规则表只回答「是什么错误」，这张表回答「怎么办」
+_HANDLERS: dict[ErrorType, Callable[[Exception, int], Awaitable[None]]] = {
+    ErrorType.RateLimit: _handle_retry,
+    ErrorType.ModelOverload: _handle_retry,  # fallback 模型能力未接入，暂与 RateLimit 同路
+    ErrorType.PromptTooLong: _handle_raise,
+    ErrorType.UnRecoverable: _handle_raise,
+}
 
 
 async def with_retry_async(fn: Callable, provider: str = ""):
@@ -118,13 +104,7 @@ async def with_retry_async(fn: Callable, provider: str = ""):
             return await fn()
         except Exception as e:
             _LOGGER.exception(f"[Error Recovery] Call model error")
-            error_type = get_error_type(e, provider)
-            if error_type in (ErrorType.UnRecoverable, ErrorType.PromptTooLong):
-                raise
-            delay = retry_delay(attempt)
-            _LOGGER.info(
-                f"[Access rate limit] retry {attempt + 1}/{max_retries} after {delay:.1f}s")
-            await asyncio.sleep(delay)
+            await _HANDLERS[get_error_type(e, provider)](e, attempt)
 
     raise RuntimeError(f"Max retries ({max_retries}) exceeded")
 

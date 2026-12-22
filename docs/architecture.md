@@ -34,7 +34,8 @@
 | `core/background_task.py` | 慢工具转后台执行，结果回流注入 |
 | `core/cron_scheduler.py` | 5 段式 cron 解析、队列、持久化 |
 | `core/extension/` | 外部扩展系统（事件、阶段、决定票）与内置扩展（权限门、观察者） |
-| `core/recovery/error_recovery.py` | 按 provider 分类错误、指数退避重试、恢复状态 |
+| `core/recovery/error_recovery.py` | 错误类型 → 处理方法分发表（可重试退避 / 终态上抛）、`with_retry_async` 重试循环、`RecoveryState` |
+| `core/recovery/error_rules.py` + `error_rules.json` | 外部错误规则表：`provider -> {错误信息 pattern(正则) -> 错误类型}` 的加载、校验与匹配（取首个命中的规则）；配置错误仅记录日志 |
 | `core/mcp/` | MCP Server 连接与工具合并（独立后台事件循环），按职责分文件：`config.py` 配置读写与三个写入口 / `transport.py` 配置 ⇄ SDK 传输参数与 stdio stderr 落盘 / `naming.py` `mcp__<server>__<tool>` 命名 / `result_mapping.py` content → `ToolResult` / `client_manager.py` 每 server 一个常驻 task 的连接管理与工具表 / `runtime.py` 常驻 loop 与单例 manager；配置里的 `enabled=false` 控制运行时启停 |
 | `core/skill/skills.py` | 扫描 global（`~/.agents/skills`）/ user（`.nano-harness/skills`）/ project（`.agents/skills`）三来源的 `SKILL.md`，同名 project > user > global；`.nano-harness/.skills.json` 控制模型可见性 |
 | `core/context/memory/memory.py` | 长期记忆的增删查，注入系统提示词 |
@@ -104,6 +105,56 @@ length 时延迟执行工具）经 `StepPolicy` 显式化（见 ADR-0003）。
 
 触发 / 预算解析、切分规则、落盘格式与模型切换行为等细节见
 [`context-compaction.md`](context-compaction.md)。
+
+## 错误分类与恢复（error_rules.json）
+
+错误分类规则以数据形式描述，存放于 `core/recovery/error_rules.json`；错误类型的处理方式以代码描述，
+位于 `core/recovery/error_recovery.py` 的 `_HANDLERS` 分发表。如需调整分类结果（例如某类错误码应
+重试还是上抛），只需修改 JSON 文件，无需改动代码。
+
+```json
+{
+    "Qwen": {
+        "(?=.*429)(?=.*bill)": "UnRecoverable",
+        "429": "RateLimit",
+        "50[03]": "RateLimit",
+        "40": "UnRecoverable",
+        "430": "UnRecoverable",
+        ".*": "UnRecoverable"
+    }
+}
+```
+
+格式与匹配规则：
+
+- 顶层 key 为 provider 名称，须与 `core/client/models.json` 的 key **完全一致**（不做模式匹配，
+  自定义 provider 不继承内置规则）。仅对实际存在的 provider 配置条目，不提供 `"*"` 之类的通用
+  兜底项；
+- value 为「pattern -> `ErrorType` 成员名」映射。pattern 为 Python 正则，对 `str(error)` 执行
+  `re.search(..., re.IGNORECASE)`；**按文件顺序取首个命中的规则**（顺序即优先级），组合条件以
+  前瞻断言表达，如 `"(?=.*429)(?=.*bill)"`；
+- **排序约定**：可恢复类型（`RateLimit` / `ModelOverload`）在前，终态类型（`PromptTooLong` /
+  `UnRecoverable`）在后，`".*"` 置于最后表示该 provider 的默认类型——绝大多数错误属于可恢复类型，
+  前置可减少匹配次数；限定 / 例外规则紧随其所属的通用规则之前（如 Qwen 的 bill 例外位于 `429`
+  之前、Z.AI 的 1302 / 1305 限定位于 `429` 之前）。错误信息同时命中多条规则时，可恢复信号优先，
+  例外限定规则优先于其通用规则；
+- 未命中任何 pattern、provider 无配置条目或规则表为空时，由代码返回 `UnRecoverable`（fail-safe，
+  不会无限重试）；
+- 配置错误不抛出异常，加载时逐条记录 error 日志：类型名非法时该条按 `UnRecoverable` 处理（pattern
+  仍然生效，不会落入后面的 `".*"` 规则）；pattern 不是合法正则时丢弃该条；provider 的值为非对象时
+  该 provider 无可用规则；文件缺失、JSON 语法错误或顶层不是对象时使用空规则集；
+- 规则表采用懒加载并在模块级缓存，由 `bootstrap()` 预热一次（`load_error_rules`）；测试可通过
+  `reset_error_rules()` / `load_error_rules(path)` 切换规则文件。
+
+`ErrorType` 与对应处理方法（`with_retry_async` 中依次执行 `get_error_type`、查 `_HANDLERS`、`await`）：
+
+| `ErrorType` | 动作 |
+| --- | --- |
+| `RateLimit` / `ModelOverload` | `await asyncio.sleep(retry_delay(attempt))` 后重试（`ModelOverload` 的 fallback 模型能力未接入，暂与 `RateLimit` 相同） |
+| `PromptTooLong` / `UnRecoverable` | 原样上抛 |
+
+重试次数 `max_retries` 与退避基数 `base_retry_delay_ms` 来自 `AgentConfig`（见
+[`configuration.md`](configuration.md)）。
 
 ## 已知边界
 
