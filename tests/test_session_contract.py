@@ -1,4 +1,7 @@
-"""SessionManager 契约：Message 货币、只读 current_session、reset()、load_messages 无写副作用。"""
+"""SessionManager 契约：Message 货币、只读 current_session、reset()、load_messages 无写副作用、
+load_session_list 只刷新元数据且内存里只保留当前会话的消息。"""
+import json
+
 import pytest
 
 import core.config as config
@@ -38,6 +41,45 @@ def test_update_messages_normalizes_and_keeps_objects(session_manager):
     messages[0].payload = [["+", 1, "line"]]
     session_manager.update_messages(messages)
     assert session_manager.load_messages()[0].payload == [["+", 1, "line"]]
+
+
+def test_load_session_list_keeps_only_current_session_messages(session_manager):
+    session_manager.new_session()
+    session_manager.add_message({"role": "user", "content": "old"})
+    old_id = session_manager.current_session
+
+    session_manager.new_session()
+    session_manager.add_message({"role": "user", "content": "u1"})
+    session_manager.add_message({"role": "assistant", "content": "a1"})
+    current_id = session_manager.current_session
+
+    session_manager.load_session_list()
+
+    assert [m.content for m in session_manager.load_messages()] == ["u1", "a1"], "刷新列表不得清空当前会话"
+    assert session_manager.session_map[old_id].messages == [], "非当前会话的消息不留在内存"
+
+
+def test_load_session_list_keeps_current_session_as_is(session_manager):
+    """当前会话的内存对象即最新：刷新索引不重建它、不覆盖标题时间戳、不动消息。"""
+    session_manager.new_session()
+    session_manager.add_message({"role": "user", "content": "u1"})
+    sid = session_manager.current_session
+    before = session_manager.session_map[sid]
+    stamp = before.timestamp
+
+    index_path = config.PATHS.SESSION_INDEX_FILE
+    rows = [json.loads(line) for line in index_path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    rows[0]["title"] = "stale"
+    rows[0]["timestamp"] = "1999-01-01 00:00:00"
+    index_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
+                          encoding="utf-8")
+
+    session_manager.load_session_list()
+
+    session = session_manager.session_map[sid]
+    assert session is before
+    assert (session.title, session.timestamp) == ("u1", stamp)
+    assert [m.content for m in session.messages] == ["u1"]
 
 
 def test_message_roundtrip_preserves_all_fields(session_manager):

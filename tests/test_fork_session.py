@@ -22,7 +22,7 @@ def _read_back(session_manager, session_id):
 
 
 def _index_ids(session_manager):
-    """会话索引文件里的会话 id 列表（直接读文件，避免 load_session_list 重置内存会话）"""
+    """会话索引文件里的会话 id 列表（直接读文件，避免 load_session_list 改动会话映射表）"""
     path = config.PATHS.SESSION_INDEX_FILE
     return [json.loads(line)["id"] for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
@@ -78,9 +78,24 @@ def test_fork_session_from_first_user_message_creates_no_file_or_index(session_m
     assert [m.content for m in _read_back(session_manager, forked.id).messages] == ["u1-edited"]
 
 
+def test_fork_list_survives_sessions_list_refresh(session_manager):
+    """/sessions 打开会话列表（load_session_list）不得让 /fork 变成空列表（回归）。"""
+    messages = _seed(session_manager, [
+        {"role": "user", "content": "u1"},
+        {"role": "assistant", "content": "a1"},
+        {"role": "user", "content": "u2"},
+    ])
+
+    session_manager.load_session_list()  # 等价于 _open_sessions / SessionPickerScreen._reload 的刷新
+
+    assert [m.id for m in session_manager.load_user_messages()] == [messages[0].id, messages[2].id]
+    forked = session_manager.fork_session(messages[2].id)
+    assert forked is not None and [m.content for m in forked.messages] == ["u1", "a1"]
+
+
 def test_fork_session_picked_from_list_loads_history(session_manager):
-    """Session 窗口路径：load_session_list 刷新索引（只含元数据）会重置内存会话；
-    窗口里选中当前（fork）会话时 load_session 必须从文件重读，渲染完整历史而非空会话。"""
+    """Session 窗口路径：窗口里选中当前（fork）会话时 load_session 必须从文件重读，
+    渲染完整历史而非空会话。"""
     messages = _seed(session_manager, [
         {"role": "user", "content": "u1"},
         {"role": "assistant", "content": "a1"},

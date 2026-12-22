@@ -326,6 +326,10 @@ class SessionManager:
     def load_session_list(self) -> list[Session]:
         """加载会话索引中的全部会话（仅元数据），更新会话映射表。
 
+        内存中只保留正在使用的会话（current_session）：它在映射表里时原样保留（标题 / 时间戳
+        在内存中即最新），其余会话一律只留索引的元数据（messages 为空），消息需要时由
+        load_session 从文件重读。
+
         Returns:
             索引中的会话列表；读取失败时返回空列表。
         """
@@ -334,9 +338,17 @@ class SessionManager:
                 content_lines = f.readlines()
             sessions = []
             for line in content_lines:
-                session = Session(**json.loads(line.strip()))
-                sessions.append(session)
-                self.session_map[session.id] = session
+                metadata = Session(**json.loads(line.strip()))
+                metadata.messages = []  # 索引只带元数据：消息不随索引进内存
+                if metadata.id == self._current_session and metadata.id in self.session_map:
+                    sessions.append(self.session_map[metadata.id])  # 当前会话：内存里的就是最新
+                    continue
+                self.session_map[metadata.id] = metadata
+                sessions.append(metadata)
+
+            for session_id, session in self.session_map.items():
+                if session_id != self._current_session:
+                    session.messages = []
 
             return sessions
         except Exception as e:
@@ -347,8 +359,8 @@ class SessionManager:
     def load_session(self, session_id: str = "") -> Session | None:
         """加载会话消息：提供会话 id 时加载对应会话，否则加载当前会话。
 
-        始终从会话文件重读：load_session_list 只保留索引元数据，内存中的 messages
-        可能已被重置，不能据此短路返回。
+        始终从会话文件重读：内存里只保留正在使用的会话的消息，其余会话的 messages 已被
+        load_session_list 清空，不能据此短路返回。
 
         Args:
             session_id: 要切换到的会话文件名；省略时沿用当前会话。
