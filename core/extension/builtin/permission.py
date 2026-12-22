@@ -577,6 +577,8 @@ def _block_by_user(ctx: BeforeToolContext) -> None:
     Args:
         ctx: before_tool 事件上下文。
     """
+    _LOGGER.info(f"[Permission] blocked by user tool={ctx.tool_name} "
+                 f"summary={preview(_call_summary(ctx.tool_name, ctx.args))}")
     ctx._set_blocked("Permission denied by user")
 
 

@@ -207,6 +207,8 @@ class ClientManager:
             tools_by_server[server_name] = rows
         self.tool_handlers, self.async_tool_handlers = handlers, async_handlers
         self._tools, self.tools_by_server = schema, tools_by_server
+        _LOGGER.info(f"[MCP Tools] refreshed servers={len(self.session_map)} tools={len(handlers)} "
+                     f"per_server={ {name: len(rows) for name, rows in tools_by_server.items()} }")
 
     def _register_session(self, server_name: str, session: ClientSession) -> None:
         """连接成功后登记会话：状态转 connected，工具表立刻带上它的工具。
@@ -233,6 +235,7 @@ class ClientManager:
             return
         try:
             await self.session_group.disconnect_from_server(session)
+            _LOGGER.info(f"[MCP Disconnect] server={server_name} closed")
         except Exception:
             _LOGGER.exception(f"[MCP Disconnect] server={server_name} close failed")
         self._refresh_tools()
@@ -272,6 +275,8 @@ class ClientManager:
                     self._register_session(server_name, session)
                 ready.set()
                 server_config = await commands.get()
+                _LOGGER.info(f"[MCP Reconnect] server={server_name} command received, "
+                             f"closing old session then reconnecting")
                 await self._close_session(server_name)  # 收到新配置 / 停止：先断旧
                 # 等旧连接断开期间可能又排入新的禁用 / 启用 / 改配置（例如禁用后立刻
                 # 启用）。只保留最新一条，避免为同一个 server 起第二个并发连接。
@@ -309,6 +314,8 @@ class ClientManager:
         ready = asyncio.Event()
         self._server_commands[server_name] = commands
         self.status[server_name] = "connecting"
+        _LOGGER.info(f"[MCP Connect] server={server_name} task started "
+                     f"transport={transport.get_transport_type(server_config)}")
         self._server_tasks[server_name] = asyncio.create_task(
             self._manage_server(
                 server_name,

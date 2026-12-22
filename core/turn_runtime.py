@@ -6,6 +6,7 @@
 import asyncio
 import concurrent.futures
 import threading
+import time
 from typing import Awaitable, Callable
 
 from core.runtime_context import AgentInterrupted, AgentRunContext
@@ -69,9 +70,14 @@ class TurnRunner:
             AgentInterrupted: 回合被用户中断。
         """
         if threading.get_ident() == self._thread_id:
+            _LOGGER.error("[Turn] re-entry rejected: called from the turn loop thread")
             raise RuntimeError("Agent is already running")  # 回合内重入会死锁：直接拒绝
 
+        wait_started = time.monotonic()
         with self._lock:
+            waited = time.monotonic() - wait_started
+            _LOGGER.info(f"[Turn] lock acquired after {waited:.2f}s "
+                         f"(waited={'yes' if waited > 0.05 else 'no'})")
             if prepare is not None and not prepare():
                 return False
 
@@ -85,18 +91,24 @@ class TurnRunner:
                 """
                 self._current_ctx = ctx
                 self._current_task = asyncio.current_task()
+                _LOGGER.info(f"[Turn] running task={task_name} work={work.__name__}")
                 try:
                     return await work(ctx)
                 finally:
                     self._current_task = None
                     self._current_ctx = None
+                    _LOGGER.info("[Turn] idle")
 
+            task_name = self._thread.name
+            started = time.monotonic()
             try:
                 return asyncio.run_coroutine_threadsafe(_work(), loop=self._loop).result()
             except concurrent.futures.CancelledError:
+                _LOGGER.info("[Turn] cancelled by interrupt")
                 raise AgentInterrupted("User interrupted") from None
             finally:
                 self._current_ctx = None
+                _LOGGER.info(f"[Turn] lock released after {time.monotonic() - started:.1f}s")
 
     def interrupt(self) -> bool:
         """Esc：双路取消当前 ctx 与 task；无进行中的工作时返回 False。

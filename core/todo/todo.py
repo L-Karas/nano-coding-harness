@@ -19,6 +19,11 @@ def todo_write(todos: list[TodoEntry]) -> str:
         for todo in todos
     ]
     RUNTIME_STATE.set_todos(list(todos))
-    _LOGGER.info(f"[Todo Update] updated {len(todos)} item(s)")
+    counts = {status: 0 for status in ("pending", "in_progress", "completed")}
+    for todo in todos:
+        counts[todo.status] = counts.get(todo.status, 0) + 1
+    _LOGGER.info(f"[Todo Update] {len(todos)} item(s) (pending={counts['pending']} "
+                 f"in_progress={counts['in_progress']} completed={counts['completed']}): "
+                 f"{[preview(todo.content) for todo in todos]}")
 
     return f"Updated todos, current todos:\n {TODOS_MESSAGE_TEMPLATE.format(todos='\n'.join(todo_messages))}"

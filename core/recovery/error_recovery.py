@@ -109,7 +109,10 @@ async def with_retry_async(fn: Callable, provider: str = ""):
     attempt = 0
     while True:
         try:
-            return await fn()
+            result = await fn()
+            if attempt:
+                _LOGGER.info(f"[Error Recovery] call succeeded after {attempt} retry(ies)")
+            return result
         except Exception as e:
             _LOGGER.exception(f"[Error Recovery] call failed at attempt {attempt}/{max_retries} "
                               f"(provider={provider or 'auto'})")

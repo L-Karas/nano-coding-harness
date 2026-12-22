@@ -134,6 +134,8 @@ async def spawn_subagent(description: str, ctx: AgentRunContext | None = None, g
                 renderer=renderer,
             )
             if outcome.aborted:
+                _LOGGER.warning(f"[Subagent] {agent_id} aborted by extension: "
+                                f"{preview(outcome.abort_reason)}")
                 return f"(subagent aborted by extension: {outcome.abort_reason})"
 
             history.append(outcome.assistant_message)
@@ -150,4 +152,5 @@ async def spawn_subagent(description: str, ctx: AgentRunContext | None = None, g
         _LOGGER.exception(f"[Subagent] {agent_id} failed after {rounds} round(s)")
         raise
     finally:
+        _LOGGER.info(f"[Subagent] {agent_id} done rounds={rounds} model={model_label}")
         RUNTIME_STATE.remove_subagent(agent_id)

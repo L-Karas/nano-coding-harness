@@ -152,6 +152,7 @@ def toggle_extension(name: str) -> ToggleResult:
     """
     folder = _FOLDERS.get(name)
     if folder is None:
+        _LOGGER.warning(f"[Extension Toggle] name={name} rejected: not loaded in this session")
         return ToggleResult(
             False,
             f"Extension '{name}' was not loaded in this session; restart to load it",
@@ -202,6 +203,7 @@ def _apply_enabled(
         registry.record(name, "user", enabled=bool(enabled), detail="",
                         events=events, description=description)
         action = "Enabled" if enabled else "Disabled"
+        _LOGGER.info(f"[Extension Toggle] name={name} enabled={enabled} events={len(events)}")
         return ToggleResult(True, f"{action} extension '{name}'")
 
     error = _LOAD_ERRORS.get(name, "load failed")

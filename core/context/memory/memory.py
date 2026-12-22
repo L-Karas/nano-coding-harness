@@ -167,7 +167,10 @@ class MemoryManager:
         Returns:
             已加载的记忆列表；两个目录都不存在或都没有 JSON 时返回空列表。
         """
+        dropped = len(self.memories)
         self.memories.clear()
+        if dropped:
+            _LOGGER.info(f"[Memory Load] cache cleared before reload: {dropped} cached entr(y/ies) dropped")
         scope_counts = {"global": 0, "local": 0}
         for scope in ("global", "local"):
             directory = self._dir_for_scope(scope)
@@ -217,6 +220,7 @@ class MemoryManager:
             _LOGGER.warning(f"[Memory Delete] {id} not found in local/global; nothing deleted")
             return False
         self.memories.pop(id, None)
+        _LOGGER.info(f"[Memory Delete] {id} deleted (files removed + cache evicted)")
         return True
 
 

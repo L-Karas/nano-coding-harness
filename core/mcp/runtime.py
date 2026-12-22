@@ -44,8 +44,11 @@ def get_loop() -> asyncio.AbstractEventLoop:
     global _loop
     with _loop_lock:
         if _loop is None or _loop.is_closed():
+            if _loop is not None:
+                _LOGGER.warning("[MCP Runtime] previous loop was closed, recreating")
             _loop = asyncio.new_event_loop()
             threading.Thread(target=_loop.run_forever, name="mcp-event-loop", daemon=True).start()
+            _LOGGER.info("[MCP Runtime] event loop thread started (name=mcp-event-loop)")
         return _loop
 
 
@@ -66,6 +69,8 @@ def publish_ready_manager(manager: "ClientManager") -> None:
     """
     global _ready_manager
     _ready_manager = manager
+    _LOGGER.info(f"[MCP Runtime] manager published servers={len(manager.session_map)} "
+                 f"tools={len(manager.tool_handlers)}")
 
 
 def reload_live_config_in_background() -> None:
@@ -112,6 +117,7 @@ def _reset_manager_future() -> None:
     with _manager_lock:
         _manager_future = None
     _ready_manager = None
+    _LOGGER.warning("[MCP Runtime] manager cache cleared, next call will retry init from scratch")
 
 
 def _ensure_manager_started() -> Future:

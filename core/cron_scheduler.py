@@ -12,7 +12,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime
 
 from core.config import PATHS
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
 
@@ -181,6 +181,7 @@ def load_durable_jobs() -> None:
                 _LOGGER.warning(f"[Cron] skipped durable job {job.id}: invalid cron '{job.cron}'")
     except Exception:
         _LOGGER.exception(f"[Cron] load durable jobs failed: {PATHS.CRON_TASK_FILE.name}")
+    _LOGGER.info(f"[Cron] loaded {len(SCHEDULED_JOBS)} durable job(s)")
 
 
 def schedule_job(
@@ -253,8 +254,11 @@ def cron_scheduler_loop() -> None:
                     if cron_matches(job.cron, now) and LAST_FIRED.get(job.id) != marker:
                         CRON_QUEUE.append(job)
                         LAST_FIRED[job.id] = marker
+                        _LOGGER.info(f"[Cron] fired {job.id} '{job.cron}' recurring={job.recurring} "
+                                     f"prompt={preview(job.prompt)}")
                         if not job.recurring:
                             SCHEDULED_JOBS.pop(job.id)
+                            _LOGGER.info(f"[Cron] one-shot {job.id} consumed and removed")
                             if job.durable:
                                 save_durable_jobs()
                 except Exception:
@@ -336,3 +340,4 @@ def start_cron_scheduler() -> None:
     """加载持久化任务并启动调度线程；由 core.bootstrap 在启动时调用。"""
     load_durable_jobs()
     threading.Thread(target=cron_scheduler_loop, name="cron-scheduler", daemon=True).start()
+    _LOGGER.info("[Cron] scheduler thread started")

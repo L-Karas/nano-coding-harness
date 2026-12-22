@@ -1,4 +1,5 @@
 import asyncio
+import time
 
 import httpx
 from pydantic import Field
@@ -40,9 +41,14 @@ class WebSearch(BaseTool):
             for provider, search in _SEARCH_FUNCS.items():
                 if not is_search_provider_enabled(provider):
                     continue
+                started = time.monotonic()
                 ok, result = await search(self.query, self.max_results)
+                elapsed = time.monotonic() - started
                 if ok:
+                    _LOGGER.info(f"[WebSearch] {provider} ok: results={len(result)} chars, "
+                                 f"{elapsed:.2f}s, q={preview(self.query)}")
                     return result
+                _LOGGER.warning(f"[WebSearch] {provider} failed, trying next: {preview(result)}")
             # Brave Search 已在 /provider 可配置清单里，但尚未实现（不在 _SEARCH_FUNCS 里）
             _LOGGER.info(f"[WebSearch] all providers failed/skipped, falling back to ddgs: "
                          f"{preview(self.query)}")

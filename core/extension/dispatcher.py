@@ -126,6 +126,7 @@ def _set_module_enabled(module_name: str, enabled: bool) -> None:
         _DISABLED_MODULES.discard(module_name)
     else:
         _DISABLED_MODULES.add(module_name)
+    _LOGGER.info(f"[Extension Toggle] module={module_name} enabled={enabled}")
 
 
 def is_module_enabled(module_name: str) -> bool:

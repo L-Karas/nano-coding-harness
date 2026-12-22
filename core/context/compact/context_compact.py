@@ -42,8 +42,8 @@ def log_compact_step(func: Callable) -> Callable:
             _LOGGER.debug(f"[Compact] {func.__name__} start (messages={len(args[0]) if args else 'n/a'})")
             try:
                 result = await func(*args, **kwargs)
-            except Exception as e:
-                _LOGGER.exception(e)
+            except Exception:
+                _LOGGER.exception(f"[Compact] {func.__name__} failed")
                 raise
             _LOGGER.debug(f"[Compact] {func.__name__} done")
             return result
@@ -56,8 +56,8 @@ def log_compact_step(func: Callable) -> Callable:
         _LOGGER.debug(f"[Compact] {func.__name__} start")
         try:
             result = func(*args, **kwargs)
-        except Exception as e:
-            _LOGGER.exception(e)
+        except Exception:
+            _LOGGER.exception(f"[Compact] {func.__name__} failed")
             raise
         _LOGGER.debug(f"[Compact] {func.__name__} done")
         return result
@@ -257,6 +257,8 @@ async def compact_history(
                          ] + tail
     if not summary:
         _LOGGER.error("[Compact] summary is empty; history is being replaced by an empty <compacted_messages> block")
+    _LOGGER.info(f"[Compact] done: {len(messages)} -> {len(compacted_messages)} message(s), "
+                 f"summary={len(summary)} chars")
     return compacted_messages, True
 
 

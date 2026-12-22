@@ -291,6 +291,8 @@ def configure_mode(mode: Mode) -> None:
         raise ValueError(f"unknown mode: {mode!r}")
     if mode == PATHS.MODE:
         return
+    old_mode = PATHS.MODE
     PATHS.replace_with(Paths.resolve(mode))
     # 保持 manager 实例身份（消费方可能在 configure_mode 前已持有引用），只换配置内容
     CONFIGMANAGER.config = AgentConfigManager.load_config().config
+    _LOGGER.info(f"[Mode] {old_mode} -> {mode} root={PATHS.HARNESS_CONFIG_DIR}")

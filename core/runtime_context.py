@@ -57,6 +57,8 @@ class AgentRunContext:
 
     def cancel(self) -> None:
         """置位取消信号并取消所有已跟踪任务。"""
+        from core.shared.logger import get_logger  # 函数内 import：本模块是叶子，别把 core.config 拖进导入链
+        get_logger(__name__).info(f"[Interrupt] ctx cancelled, tracked_tasks={len(self.tasks)}")
         self.cancelled.set()
         for task in list(self.tasks):
             # concurrent.futures.Future.cancel() 会同步跑 done 回调删除 task，

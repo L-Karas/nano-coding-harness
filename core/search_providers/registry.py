@@ -104,7 +104,9 @@ def configure_search_provider(provider: str, api_key: str) -> None:
         OSError: 写盘失败，由调用方处理。
     """
     save_api_key(provider, api_key)
+    was_disabled = provider in _AUTO_DISABLED
     _AUTO_DISABLED.discard(provider)
+    _LOGGER.info(f"[Web Search] configured {provider}; auto-disable cleared={was_disabled}")
 
 
 def unconfigure_search_provider(provider: str) -> None:
@@ -117,6 +119,7 @@ def unconfigure_search_provider(provider: str) -> None:
         OSError: 写盘失败，由调用方处理。
     """
     delete_api_key(provider)
+    _LOGGER.info(f"[Web Search] removed api key for {provider}")
 
 
 def disable_search_provider(provider: str) -> None:
@@ -128,3 +131,5 @@ def disable_search_provider(provider: str) -> None:
         provider: 提供方名称。
     """
     _AUTO_DISABLED.add(provider)
+    _LOGGER.warning(f"[Web Search] {provider} auto-disabled for this session (auth failure); "
+                    f"re-configure key to restore")

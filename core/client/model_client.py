@@ -195,6 +195,7 @@ class ModelClient:
         self.current_model = model
         self.set_thinking_level(thinking_level)
         self._init_model_client()
+        _LOGGER.info(f"[Model] selected {provider}:{model} thinking={thinking_level or 'off'}")
 
     def _request_kwargs(self) -> dict[str, Any]:
         """thinking 开启才带 extra_body；档位映射值 false 或已关思考时不传 reasoning_effort。
@@ -314,3 +315,4 @@ def _refresh_shared_clients() -> None:
     shared_model_client().init_client()
     if _SUB_CLIENT is not None:
         _SUB_CLIENT.init_client()
+    _LOGGER.info("[Model] shared clients refreshed; explicit client cache cleared")

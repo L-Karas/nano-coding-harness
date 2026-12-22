@@ -119,6 +119,7 @@ class Terminal(BaseTool):
                 raise RuntimeError(detail)
             return output or "(Tool no output)"
         except asyncio.CancelledError:
+            _LOGGER.info(f"[Terminal] cancelled, terminating child: {preview(self.command)}")
             process.terminate()
             try:
                 await asyncio.wait_for(process.wait(), timeout=120)

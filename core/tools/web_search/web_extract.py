@@ -41,9 +41,14 @@ class WebExtract(BaseTool):
 
         content = ""
         try:
+            start = time.monotonic()
             ok, content = await defuddle_extract(self.url)
+            elapsed = time.monotonic() - start
             if ok:
+                _LOGGER.info(f"[WebExtract] defuddle ok: {len(content)} chars, {elapsed:.2f}s, "
+                             f"url={preview(self.url)}")
                 return content
+            _LOGGER.warning(f"[WebExtract] defuddle failed, trying providers: {preview(content)}")
             for provider, extract in _EXTRACT_FUNCS.items():
                 if not is_search_provider_enabled(provider):
                     continue

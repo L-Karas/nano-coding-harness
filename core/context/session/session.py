@@ -101,7 +101,9 @@ class SessionManager:
 
     def reset(self) -> None:
         """清空当前会话指针（延迟创建：下一条 add_message 才建会话）。"""
+        old = self._current_session
         self._current_session = ""
+        _LOGGER.info(f"[Session Reset] current session cleared: {old!r}")
 
     def load_session_tokens(self) -> int:
         """加载当前会话消息 token 总数。
@@ -186,7 +188,10 @@ class SessionManager:
             _LOGGER.warning(f"[Session Update] empty list rejected; current={self._current_session!r} keeps {old_len} message(s)")
             return True
 
+        old_len = len(self.session_map[self._current_session].messages)
         self.session_map[self._current_session].messages = [as_message(message) for message in messages]
+        _LOGGER.info(f"[Session Update] messages replaced: {old_len} -> {len(messages)} "
+                     f"(current={self._current_session})")
         self._persist(append=False)
         return True
 
@@ -254,8 +259,10 @@ class SessionManager:
             self._current_session = ""
 
         session_path = PATHS.SESSION_DIR / session_id
+        existed = session_path.exists()
         session_path.unlink(missing_ok=True)
         self.session_map.pop(session_id)
+        _LOGGER.info(f"[Session Delete] delete session {session_id} (file_existed={existed})")
         if not self._update_session_index():
             _LOGGER.warning(f"[Session Delete] index rewrite failed after deleting {session_id}")
         return True
@@ -299,6 +306,8 @@ class SessionManager:
             self._current_session = new_session.id
             self.load_session_list()
             self.session_map[self._current_session] = new_session
+            _LOGGER.info(f"[Session New] id={new_session.id} title={title!r} "
+                         f"prefix_messages={len(messages or [])}")
             if messages:  # 有历史才需要建档：内存与文件一致，否则重读即丢前缀
                 path = PATHS.SESSION_DIR / self._current_session
                 path.touch()
@@ -386,10 +395,12 @@ class SessionManager:
             加载后的 Session；会话文件不存在或读取失败时返回 None。
         """
         if session_id:
+            old = self._current_session
             # 切换会话：清空上一会话内存消息，待需要时重新从文件读取
             if self._current_session and self._current_session != session_id:
                 self.session_map[self._current_session].messages = []
             self._current_session = session_id
+            _LOGGER.info(f"[Session Switch] {old!r} -> {session_id!r}")
 
         path = PATHS.SESSION_DIR / self._current_session
         if not path.exists():

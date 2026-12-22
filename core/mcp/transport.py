@@ -103,3 +103,5 @@ def install_stdio_stderr_log() -> None:
     任何 stdio 建连之前装好，而不是在函数定义时就顺手改（那样读代码看不到这层副作用）。
     """
     mcp.stdio_client = _stdio_client
+    _LOGGER.info(f"[MCP Transport] stdio stderr log installed: "
+                 f"errlog={PATHS.LOG_DIR / 'mcp-stderr.log'}")

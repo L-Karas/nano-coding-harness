@@ -1,3 +1,4 @@
+import time
 from typing import Any, Callable, Literal, Mapping
 
 from core.runtime_context import ToolContext
@@ -162,6 +163,7 @@ class ToolPool:
         """
         entry = self._entries.get(name)
         if entry is None:
+            _LOGGER.warning(f"[ToolPool] unknown tool: {name} (available={len(self._entries)})")
             return ToolResult.unknown(name)
         if not isinstance(entry, type):
             return entry
@@ -206,6 +208,7 @@ class ToolPool:
         tool = self._get_tool(name, args)
         if isinstance(tool, ToolResult):
             return tool
+        started = time.monotonic()
         try:
             # 两类工具（内置 / MCP）统一入口日志；参数走 preview——read / write 的 args 含整篇文件内容
             _LOGGER.info(f"[ToolPool] executing {name} args={preview(args)}")
@@ -214,7 +217,11 @@ class ToolPool:
             else:
                 content = await tool.execute_async(args, tctx)
             if isinstance(content, ToolResult):
+                _LOGGER.info(f"[ToolPool] {name} -> {'error' if content.is_error else 'ok'}, "
+                             f"out={len(content.content)} chars, {time.monotonic() - started:.2f}s")
                 return content
+            _LOGGER.info(f"[ToolPool] {name} -> ok, out={len(str(content))} chars, "
+                         f"{time.monotonic() - started:.2f}s")
             return ToolResult(content=str(content))
         except Exception as e:  # AgentInterrupted 是 CancelledError（BaseException），不会被这里吃掉
             _LOGGER.warning(f"[ToolPool] {name} raised: {type(e).__name__}: {e}", exc_info=True)
@@ -246,6 +253,7 @@ class ToolPool:
                 content = tool.execute_sync(args, tctx)
             if isinstance(content, ToolResult):
                 return content
+            _LOGGER.info(f"[ToolPool] {name} (sync) -> ok, out={len(str(content))} chars")
             return ToolResult(content=str(content))
         except Exception as e:
             _LOGGER.warning(f"[ToolPool] {name} (sync) raised: {type(e).__name__}: {e}", exc_info=True)

@@ -161,6 +161,7 @@ def scan_skills() -> None:
     if not stale:
         return
     _DISABLED -= stale
+    _LOGGER.info(f"[Skill] pruned {len(stale)} stale disabled name(s): {sorted(stale)}")
     try:
         _write_state(_DISABLED)
     except OSError:
@@ -219,6 +220,7 @@ def set_skill_enabled(name: str, enabled: bool) -> tuple[bool, str]:
                           f"(set_skill_enabled name={name!r} enabled={enabled})")
         return False, f"Failed to save skill state: {exc}"
     _STATE_ERROR = None  # 成功写出合法状态即视为故障已修复
+    _LOGGER.info(f"[Skill] {action.lower()} skill {name!r} (state written to {PATHS.SKILL_STATE_FILE})")
     return True, f"{action} skill '{name}'"
 
 
@@ -260,6 +262,7 @@ def load_skill(name: str) -> str:
     if name in _DISABLED:
         return (f"Skill '{name}' is disabled. Enable it in /skills.\n\n"
                 f"Available skills:\n{_enabled_skill_names()}")
+    _LOGGER.info(f"[Skill] loaded {name!r} ({len(skill.content or '')} chars) from {skill.location}")
     return SKILL_MESSAGE_TEMPLATE.format(
         location=skill.location or "(none)",
         content=skill.content or "(none)",

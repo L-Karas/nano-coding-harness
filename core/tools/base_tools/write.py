@@ -56,6 +56,7 @@ class WriteFile(BaseTool):
         body = match_eol(text, old)
         path.parent.mkdir(parents=True, exist_ok=True)
         await atomic_write(path, body, tctx)
+        _LOGGER.info(f"[Write] wrote {len(body.encode('utf-8'))} bytes to {path} (created={old is None})")
         return f"Wrote {len(body.encode('utf-8'))} bytes to {self.path}."
 
 

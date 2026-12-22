@@ -113,7 +113,9 @@ def load_model_registry() -> None:
         _PROVIDER_AUTH = json.loads(PATHS.PROVIDER_AUTH_FILE.read_text(encoding="utf-8"))
         _MODEL_LIST |= custom_models  # 自定义同名 provider 覆盖内置
         _PROVIDER_AUTH |= custom_auth
-        _LOGGER.info(f"[Registry Models] providers: {list(_MODEL_LIST)}")
+        _LOGGER.info(f"[Registry Models] providers: {list(_MODEL_LIST)} "
+                     f"models={sum(len(v['model_list']) for v in _MODEL_LIST.values())} "
+                     f"configured={sorted(p for p in _PROVIDER_AUTH if is_provider_available(p))}")
     except Exception:
         _LOGGER.exception(f"[Registry] load failed: models={_MODEL_LIST_PATH.name} "
                           f"auth={PATHS.PROVIDER_AUTH_FILE.name}")
@@ -140,6 +142,8 @@ def _update_default_models(provider: str, model: str = "") -> bool:
         matches = value == f"{provider}:{model}" if model else value.partition(":")[0] == provider
         if value and matches:
             setattr(CONFIGMANAGER.config, key, "")
+            _LOGGER.warning(f"[Registry] cleared default setting '{key}' "
+                            f"(referenced removed {provider}:{model or '*'})")
             updated = True
 
     if updated:

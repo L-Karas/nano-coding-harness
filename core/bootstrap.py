@@ -89,16 +89,22 @@ def bootstrap() -> None:
         stage = "builtin_extensions"
         try:
             register_builtin_extensions()
+            _LOGGER.info(f"[Bootstrap] {stage} done")
             stage = "extensions"
             load_extensions()
+            _LOGGER.info(f"[Bootstrap] {stage} done")
             stage = "skills"
             scan_skills()
+            _LOGGER.info(f"[Bootstrap] {stage} done")
             stage = "model_registry"
             load_model_registry()
+            _LOGGER.info(f"[Bootstrap] {stage} done")
             stage = "error_rules"
             load_error_rules()
+            _LOGGER.info(f"[Bootstrap] {stage} done")
             stage = "cron_scheduler"
             start_cron_scheduler()
+            _LOGGER.info(f"[Bootstrap] {stage} done")
         except Exception:
             _LOGGER.exception(f"[Bootstrap] stage failed: {stage}")
             raise

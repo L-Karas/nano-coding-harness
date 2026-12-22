@@ -7,7 +7,7 @@ import asyncio
 import shutil
 
 from core.runtime_context import ToolContext
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
 
@@ -42,6 +42,7 @@ async def run_rg(args: list[str], tctx: ToolContext | None = None) -> tuple[str,
         if tctx:
             tctx.raise_if_cancelled()
     except asyncio.CancelledError:
+        _LOGGER.info(f"[Ripgrep] cancelled, terminating rg ({preview(args[:3])})")
         process.terminate()
         try:
             await asyncio.wait_for(process.wait(), timeout=10)

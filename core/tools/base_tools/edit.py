@@ -4,7 +4,10 @@ from pydantic import Field
 from core.runtime_context import ToolContext
 from core.shared.diff import resolve_path
 from core.shared.file_io import atomic_write, match_eol, normalize_newlines
+from core.shared.logger import get_logger
 from core.tools.tool_base import BaseTool
+
+_LOGGER = get_logger(__name__)
 
 DESCRIPTION = (
     "Replace one exact, unique occurrence of old_text with new_text in an existing text file. "
@@ -78,5 +81,9 @@ class EditFile(BaseTool):
             return f"No changes to {self.path}."
 
         # 按多数行选择整文件 EOL：纯 LF / 纯 CRLF 原样保留，混合换行统一为多数风格。
-        await atomic_write(path, match_eol(updated, original), tctx)
+        body = match_eol(updated, original)
+        await atomic_write(path, body, tctx)
+        _LOGGER.info(f"[Edit] {path}: replaced {len(old)} chars at line "
+                     f"{text.count(chr(10), 0, first) + 1} "
+                     f"(eol={'crlf' if chr(13) in body else 'lf'})")
         return f"Edited {self.path}."

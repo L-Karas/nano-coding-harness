@@ -9,6 +9,7 @@ import asyncio
 import json
 import re
 import threading
+import time
 from typing import Callable
 
 from openai.types.chat import ChatCompletionMessageToolCallUnion
@@ -130,6 +131,7 @@ def start_background_task(
         后台任务 id。
     """
     bg_id = RUNTIME_STATE.allocate_background_id()
+    started = time.monotonic()
     tool_args = json.loads(tool_call.function.arguments)
     tool_call_str = f"{tool_call.function.name}({', '.join(f'{k}={v}' for k, v in tool_args.items())})"
     tool_name = tool_call.function.name
@@ -167,6 +169,8 @@ def start_background_task(
                     _LOGGER.error(f"[Background] {bg_id} failed: {type(error).__name__}: {error}",
                                   exc_info=error)
                 result = ToolResult.error(f"{type(error).__name__}: {error}") if error else t.result()
+            _LOGGER.info(f"[Background] {bg_id} done ok={not result.is_error and not result.is_cancelled} "
+                         f"in {time.monotonic() - started:.1f}s")
             RUNTIME_STATE.complete_background(bg_id, result)
 
         task.add_done_callback(done)
@@ -185,6 +189,8 @@ def start_background_task(
             _LOGGER.error(f"[Background] {bg_id} worker failed: {type(e).__name__}: {e}", exc_info=e)
             result = (ToolResult.cancelled(USER_INTERRUPT_PROMPT) if _bg_interrupted(tctx)
                       else ToolResult.error(f"{type(e).__name__}: {e}"))
+        _LOGGER.info(f"[Background] {bg_id} done ok={not result.is_error and not result.is_cancelled} "
+                     f"in {time.monotonic() - started:.1f}s")
         RUNTIME_STATE.complete_background(bg_id, result)
 
     threading.Thread(target=worker, daemon=True).start()

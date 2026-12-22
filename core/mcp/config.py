@@ -99,6 +99,8 @@ def configure_mcp_server(mcp_configs: str) -> tuple[bool, str]:
             servers[server_name] = server_config
         configs["mcpServers"] = servers
         _save_config(configs)
+        _LOGGER.info(f"[MCP Config] configured servers={sorted(new_servers['mcpServers'])} "
+                     f"total={len(servers)}")
         return True, "Configured MCP Servers"
     except (ValueError, json.JSONDecodeError) as e:
         _LOGGER.warning(f"[MCP Config] configure rejected: {e}")
@@ -134,6 +136,7 @@ def set_mcp_server_enabled(mcp_server_name: str, enabled: bool) -> tuple[bool, s
             action = "Disabled"
         servers[mcp_server_name] = server_config
         _save_config(configs)
+        _LOGGER.info(f"[MCP Config] server={mcp_server_name} enabled={enabled}")
         return True, f"{action} MCP server '{mcp_server_name}'"
     except Exception as e:
         _LOGGER.warning(
@@ -159,6 +162,7 @@ def unconfigure_mcp_server(mcp_server_name: str) -> tuple[bool, str]:
             return False, f"MCP server {mcp_server_name} not found"
         servers.pop(mcp_server_name)
         _save_config(configs)
+        _LOGGER.info(f"[MCP Config] server={mcp_server_name} removed")
         return True, "Unconfigured MCP Servers"
     except Exception as e:
         _LOGGER.warning(

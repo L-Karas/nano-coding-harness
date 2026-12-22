@@ -18,7 +18,7 @@ from core.context.session import SESSION_MANAGER
 from core.cron_scheduler import consume_cron_queue
 from core.recovery.error_recovery import RecoveryState
 from core.runtime_context import AgentRunContext, AgentInterrupted, ToolContext
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.template import (
     CONTINUATION_PROMPT,
     INJECTION_MESSAGES_PREFIX,
@@ -142,6 +142,8 @@ class AgentRuntime:
         """
         state = RecoveryState()
         max_tokens = CONFIGMANAGER.config.default_max_tokens
+        steps = 0
+        _LOGGER.info(f"[Turn] start max_tokens={max_tokens}")
 
         try:
             while True:
@@ -154,6 +156,7 @@ class AgentRuntime:
                         "content": INJECTION_MESSAGES_TEMPLATE.format(content=f"[Scheduled cron] {cron.prompt}")
                     })
                     interaction.notify(f"Cron prompt: {cron.prompt}", title="⏰ Cron Injected")
+                    _LOGGER.info(f"[Cron] injected {cron.id} prompt={preview(cron.prompt)}")
 
                 ctx.raise_if_cancelled()
                 inject_background_notifications()
@@ -165,6 +168,7 @@ class AgentRuntime:
                                           enable_experimental=CONFIGMANAGER.config.enable_experimental_tools)
                 tctx = ToolContext(agent_run=ctx, vision=model_supports_vision(client))
 
+                steps += 1
                 try:
                     outcome = await run_agent_step(
                         messages,
@@ -184,6 +188,7 @@ class AgentRuntime:
                     return
 
                 if outcome.aborted:
+                    _LOGGER.warning(f"[Extension Abort] reason={preview(outcome.abort_reason)}")
                     abort_text = f"[Extension aborted] {outcome.abort_reason}"
                     SESSION_MANAGER.add_message({"role": "assistant", "content": abort_text})
                     interaction.notify(abort_text, title="⛔ Extension Abort")
@@ -208,7 +213,10 @@ class AgentRuntime:
                             "content": CONTINUATION_PROMPT
                         })
                         state.recovery_count += 1
+                        _LOGGER.info(f"[Continuation] retry {state.recovery_count}/"
+                                     f"{CONFIGMANAGER.config.max_recovery_retries} after length limit")
                         continue
+                    _LOGGER.error(f"[Continuation] exhausted after {state.recovery_count} retry(ies)")
                     interaction.render_error("Agent exceeded maximum retry limits")
                     return
 
@@ -226,6 +234,7 @@ class AgentRuntime:
             ctx.raise_if_cancelled()
             raise
         finally:
+            _LOGGER.info(f"[Turn] end steps={steps} interrupted={ctx.interrupted}")
             # 不等待收尾 interrupt() 的 ctx.cancel() 已取消过一轮，这里只兜底取消中断后新登记的任务
             pending = [t for t in list(ctx.tasks) if not t.done()]  # 后台 Future 的 done 回调在 worker 线程跑
             if ctx.interrupted:
@@ -313,6 +322,7 @@ def start_agent_runtime() -> AgentRuntime:
         name="auto-loop",
         daemon=True,
     ).start()
+    _LOGGER.info("[Runtime] agent runtime started: mcp-warmup + auto-loop threads")
     return runtime
 
 
