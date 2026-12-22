@@ -177,9 +177,9 @@ class AgentRuntime:
                         renderer=_main_renderer(),
                     )
                 except Exception as e:
-                    # 模型调用错误信息与任务执行无关，不再作为消息历史的一部分
+                    # 模型调用错误信息与任务执行无关，不写入会话历史，只在 TUI 上渲染错误卡
                     error_text = f"[Error] {type(e).__name__}: {e}"
-                    interaction.notify(error_text, title="⚠️ Agent Error", severity="error")
+                    interaction.render_error(error_text)
                     return
 
                 if outcome.aborted:
@@ -207,8 +207,7 @@ class AgentRuntime:
                         })
                         state.recovery_count += 1
                         continue
-                    interaction.notify("Agent exceeded maximum retry limits",
-                                       title="⚠️ Agent Error", severity="error")
+                    interaction.render_error("Agent exceeded maximum retry limits")
                     return
 
                 max_tokens = CONFIGMANAGER.config.default_max_tokens

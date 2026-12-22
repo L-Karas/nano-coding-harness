@@ -48,6 +48,7 @@ def attach(app: ChatApp) -> Iterator[None]:
             render_tool_call=render_tool_call,
             render_tool_result=render_tool_result,
             render_background_notification=render_background_notification,
+            render_error=render_error,
             notify=notify,
             render_thinking_status=render_thinking_status,
             render_working_status=render_working_status,
@@ -158,6 +159,16 @@ def render_background_notification(message: str) -> None:
     卡片为加粗固定标题行 + 暗灰正文，正文超出折叠。
     """
     block = blocks.background_notice(message)
+    _exec(lambda app: app.board.add(block))
+
+
+def render_error(message: str) -> None:
+    """在聊天板上渲染一张错误卡（仅界面展示，不写入会话）。
+
+    Args:
+        message: 错误正文。
+    """
+    block = blocks.agent_error(message)
     _exec(lambda app: app.board.add(block))
 
 

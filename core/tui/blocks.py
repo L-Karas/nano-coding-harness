@@ -255,6 +255,20 @@ def background_notice(message: str) -> Block:
     return Block("notice", body, max_lines=DEFAULT_MAX_LINES, head_lines=head_lines)
 
 
+def agent_error(message: str) -> Block:
+    """Agent 错误卡：仅界面渲染，不写入会话历史。
+
+    Args:
+        message: 错误正文。
+
+    Returns:
+        error 卡：加粗固定标题行 `⚠️ Agent Error` + 暗灰正文，正文超出折叠。
+    """
+    first_line = Text.assemble(("⚠️ Agent Error", "bold #f87171"), "\n")
+    body, head_lines = _with_first_line(first_line, dim_body(message))
+    return Block("error", body, max_lines=DEFAULT_MAX_LINES, head_lines=head_lines)
+
+
 def sessions_empty() -> Block:
     """空会话列表提示卡。
 

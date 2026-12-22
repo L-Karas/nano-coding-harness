@@ -281,9 +281,11 @@ def test_terminal_error_reraises_original(provider, message):
     assert len(calls) == 1
 
 
-def test_exhausted_retries_raise_runtime_error(monkeypatch):
+def test_exhausted_retries_raise_runtime_error_with_cause(monkeypatch):
+    sleeps: list[float] = []
+
     async def fake_sleep(seconds):
-        pass
+        sleeps.append(seconds)
 
     monkeypatch.setattr(error_recovery.asyncio, "sleep", fake_sleep)
     monkeypatch.setattr(error_recovery, "retry_delay", lambda attempt: 0)
@@ -294,6 +296,32 @@ def test_exhausted_retries_raise_runtime_error(monkeypatch):
         calls.append(1)
         raise ConnectionError("Error code: 429 - rate limit")
 
-    with pytest.raises(RuntimeError, match="Max retries"):
+    max_retries = error_recovery.CONFIGMANAGER.config.max_retries
+    with pytest.raises(RuntimeError, match="Max retries") as exc_info:
         asyncio.run(with_retry_async(fn, provider="Kimi"))
-    assert len(calls) == error_recovery.CONFIGMANAGER.config.max_retries
+    assert len(calls) == max_retries + 1, "初次调用 + max_retries 次重试"
+    assert len(sleeps) == max_retries, "最后一次失败后不再睡眠"
+    cause = exc_info.value.__cause__
+    assert isinstance(cause, ConnectionError), "RuntimeError 须链上最后一次异常"
+    assert "Error code: 429 - rate limit" in str(exc_info.value), "最终错误信息须带根因文本"
+
+
+def test_terminal_error_on_last_attempt_reraises_original(monkeypatch):
+    """重试额度用尽的最后一次尝试若遇到终态错误，仍按原异常上抛而非 Max retries。"""
+    async def fake_sleep(seconds):
+        pass
+
+    monkeypatch.setattr(error_recovery.asyncio, "sleep", fake_sleep)
+    monkeypatch.setattr(error_recovery, "retry_delay", lambda attempt: 0)
+    max_retries = error_recovery.CONFIGMANAGER.config.max_retries
+    calls: list[int] = []
+
+    async def fn():
+        calls.append(1)
+        if len(calls) <= max_retries:
+            raise ConnectionError("Error code: 429 - rate limit")
+        raise ValueError("Error code: 400 - bad request")
+
+    with pytest.raises(ValueError, match="400"):
+        asyncio.run(with_retry_async(fn, provider="Kimi"))
+    assert len(calls) == max_retries + 1

@@ -18,3 +18,9 @@ accepted
 App 句柄，`run()`、`run_test` 与 smoke 共用这一个入口；`import core.tui.render` 不再注册。
 展示值构造移到 `core.tui.blocks`（纯），询问状态机移到 `core.tui.ask`（纯）、部件层在
 `core.tui.dock`。设计见 `docs/superpowers/specs/2026-11-14-tui-deepening-design.md`。
+
+## 更新（2026-12-22）
+
+新增渲染事件 `render_error`：Agent 级错误（模型调用失败、续写重试耗尽）在聊天板上渲染
+`⚠️ Agent Error` 错误卡，仅界面展示、不写入会话历史（原先只有瞬时 toast，会话停留在最后一条
+工具消息上，观感像回合静默停止）。未接入 UI 时同样 no-op。

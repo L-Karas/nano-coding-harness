@@ -49,25 +49,32 @@ def get_error_type(error: Exception, provider: str = "") -> ErrorType:
     return classify(current_provider, str(error))
 
 
-async def _handle_retry(error: Exception, attempt: int) -> None:
-    """可恢复错误：按退避时间睡一觉，返回后由重试循环继续下一次调用。
+async def _handle_retry(error: Exception, attempt: int, max_retries: int) -> None:
+    """可恢复错误：仍有重试额度时按退避时间等待，返回后由重试循环继续下一次调用；额度用尽时抛出 RuntimeError。
 
     Args:
         error: 捕获到的异常。
-        attempt: 重试序号（0 起始）。
+        attempt: 本次失败的尝试序号（0 起始）。
+        max_retries: 最大重试次数。
+
+    Raises:
+        RuntimeError: 重试次数用尽；`__cause__` 为最后一次失败的原异常。
     """
+    if attempt >= max_retries:
+        raise RuntimeError(f"Max retries ({max_retries}) exceeded: {error}") from error
     delay = retry_delay(attempt)
     _LOGGER.info(
-        f"[Access rate limit] retry {attempt + 1}/{CONFIGMANAGER.config.max_retries} after {delay:.1f}s")
+        f"[Access rate limit] retry {attempt + 1}/{max_retries} after {delay:.1f}s")
     await asyncio.sleep(delay)
 
 
-async def _handle_raise(error: Exception, attempt: int) -> None:
+async def _handle_raise(error: Exception, attempt: int, max_retries: int) -> None:
     """终态错误：原样上抛（保留原回溯），不再重试。
 
     Args:
         error: 捕获到的异常。
-        attempt: 重试序号（0 起始，未使用）。
+        attempt: 本次失败的尝试序号（0 起始，未使用）。
+        max_retries: 最大重试次数（未使用）。
 
     Raises:
         Exception: 传入的 error 本身。
@@ -75,17 +82,17 @@ async def _handle_raise(error: Exception, attempt: int) -> None:
     raise error
 
 
-# 错误类型 -> 处理方法：规则表只回答「是什么错误」，这张表回答「怎么办」
-_HANDLERS: dict[ErrorType, Callable[[Exception, int], Awaitable[None]]] = {
+# 错误类型 -> 处理方法：规则表判定错误类型，本表决定处理方式
+_HANDLERS: dict[ErrorType, Callable[[Exception, int, int], Awaitable[None]]] = {
     ErrorType.RateLimit: _handle_retry,
-    ErrorType.ModelOverload: _handle_retry,  # fallback 模型能力未接入，暂与 RateLimit 同路
+    ErrorType.ModelOverload: _handle_retry,  # fallback 模型能力未接入，暂与 RateLimit 共用同一处理方法
     ErrorType.PromptTooLong: _handle_raise,
     ErrorType.UnRecoverable: _handle_raise,
 }
 
 
 async def with_retry_async(fn: Callable, provider: str = ""):
-    """在可恢复错误上按指数退避重试；不可恢复错误立即上抛。
+    """在可恢复错误上按指数退避重试（最多 max_retries 次重试）；不可恢复错误立即上抛。
 
     Args:
         fn: 返回 awaitable 的调用。
@@ -96,17 +103,17 @@ async def with_retry_async(fn: Callable, provider: str = ""):
 
     Raises:
         Exception: 不可恢复错误 / PromptTooLong 原样上抛。
-        RuntimeError: 达到最大重试次数仍失败。
+        RuntimeError: 达到最大重试次数仍失败，`__cause__` 为最后一次异常。
     """
     max_retries = CONFIGMANAGER.config.max_retries
-    for attempt in range(max_retries):
+    attempt = 0
+    while True:
         try:
             return await fn()
         except Exception as e:
-            _LOGGER.exception(f"[Error Recovery] Call model error")
-            await _HANDLERS[get_error_type(e, provider)](e, attempt)
-
-    raise RuntimeError(f"Max retries ({max_retries}) exceeded")
+            _LOGGER.exception("[Error Recovery] Call model error")
+            await _HANDLERS[get_error_type(e, provider)](e, attempt, max_retries)
+            attempt += 1
 
 
 def is_prompt_too_long_error(e: Exception) -> bool:

@@ -14,6 +14,7 @@ _stream_assistant_response: Callable[[str], None] | None = None
 _render_tool_call: Callable[[str, str, Any], None] | None = None
 _render_tool_result: Callable[[str, str, bool, list | None], None] | None = None
 _render_background_notification: Callable[[str], None] | None = None
+_render_error: Callable[[str], None] | None = None
 _notify: Callable[[str, str, str], None] | None = None
 _render_thinking_status: Callable[[str], ContextManager] | None = None
 _render_working_status: Callable[[str], ContextManager] | None = None
@@ -42,6 +43,7 @@ def register_render(
     render_tool_call: Callable[[str, str, Any], None] | None = None,
     render_tool_result: Callable[[str, str, bool, list | None], None] | None = None,
     render_background_notification: Callable[[str], None] | None = None,
+    render_error: Callable[[str], None] | None = None,
     notify: Callable[[str, str, str], None] | None = None,
     render_thinking_status: Callable[[str], ContextManager] | None = None,
     render_working_status: Callable[[str], ContextManager] | None = None,
@@ -54,13 +56,15 @@ def register_render(
         render_tool_call: 工具调用渲染回调。
         render_tool_result: 工具结果渲染回调。
         render_background_notification: 后台任务结果通知回调。
+        render_error: Agent 级错误渲染回调（仅界面展示，不写入会话）。
         notify: 即时通知回调。
         render_thinking_status: 思考状态上下文回调。
         render_working_status: 工作状态上下文回调。
         render_scope: 渲染作用域上下文回调。
     """
     global _stream_assistant_response, _render_tool_call, _render_tool_result
-    global _render_background_notification, _notify, _render_thinking_status, _render_working_status, _render_scope
+    global _render_background_notification, _render_error, _notify
+    global _render_thinking_status, _render_working_status, _render_scope
     if stream_assistant_response is not None:
         _stream_assistant_response = stream_assistant_response
     if render_tool_call is not None:
@@ -69,6 +73,8 @@ def register_render(
         _render_tool_result = render_tool_result
     if render_background_notification is not None:
         _render_background_notification = render_background_notification
+    if render_error is not None:
+        _render_error = render_error
     if notify is not None:
         _notify = notify
     if render_thinking_status is not None:
@@ -155,6 +161,16 @@ def render_background_notification(message: str) -> None:
     """
     if _render_background_notification is not None:
         _render_background_notification(message)
+
+
+def render_error(message: str) -> None:
+    """Agent 级错误卡：渲染到界面（聊天板）但不写入会话历史；未接入 UI 时静默。
+
+    Args:
+        message: 错误正文。
+    """
+    if _render_error is not None:
+        _render_error(message)
 
 
 def notify(message: str, title: str = "", severity: str = "information") -> None:

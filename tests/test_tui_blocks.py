@@ -2,6 +2,7 @@
 from core.tui.blocks import (
     DEFAULT_MAX_LINES,
     TOOL_ARGS_MAX_LINES,
+    agent_error,
     assistant_markdown,
     background_notice,
     dim_body,
@@ -85,6 +86,15 @@ def test_notice_and_sessions_blocks():
 
     empty = sessions_empty()
     assert empty.kind == "sessions" and empty.body.plain == "No sessions yet"
+
+
+def test_agent_error_block_has_fixed_header_and_literal_body():
+    block = agent_error("[Error] RuntimeError: [bold]boom[/bold]")
+    assert block.kind == "error" and block.tool_call_id == ""
+    assert block.head_lines == 1 and block.max_lines == DEFAULT_MAX_LINES
+    assert block.body.plain.startswith("⚠️ Agent Error\n")
+    assert "[Error] RuntimeError: [bold]boom[/bold]" in block.body.plain
+    assert "bold" not in {span.style for span in block.body.spans}, "正文方括号不得被当成样式标签"
 
 
 def test_permission_block_separates_details_with_blank_line():

@@ -1,8 +1,8 @@
 """错误规则表：加载 error_rules.json（provider -> {pattern: ErrorType}）并按 provider + 错误信息分类。
 
 实现：规则表首次使用时懒加载一次并缓存（reset_error_rules() 清空）；pattern 是忽略大小写的正则，
-按文件顺序首个命中者返回，provider 无规则或无命中时返回 UnRecoverable。坏条目在加载时记日志：
-类型名非法按 UnRecoverable 处理，正则非法丢弃，文件缺失 / JSON 语法错 / 结构不对按空规则表。
+按文件顺序返回首个命中的规则，provider 无规则或无命中时返回 UnRecoverable。非法条目在加载时记录日志：
+类型名非法时按 UnRecoverable 处理，正则非法时丢弃该条，文件缺失 / JSON 语法错误 / 顶层结构非法时使用空规则表。
 """
 
 import json
@@ -31,7 +31,7 @@ class ErrorType(Enum):
 
 
 def _parse_rules(raw: dict) -> RuleTable:
-    """原始 JSON → 编译后的规则表；坏条目逐条记日志。
+    """把原始 JSON 解析为编译后的规则表；非法条目逐条记录日志。
 
     Args:
         raw: json.load 得到的顶层对象（provider -> {pattern: 类型名}）。
@@ -65,7 +65,7 @@ def _parse_rules(raw: dict) -> RuleTable:
 
 
 def load_error_rules(path: Optional[Path] = None) -> RuleTable:
-    """从磁盘加载并缓存错误规则表；坏配置只记日志、不抛异常。
+    """从磁盘加载并缓存错误规则表；配置非法时仅记录日志，不抛出异常。
 
     Args:
         path: 规则文件路径；省略时用内置的 error_rules.json。
