@@ -1,37 +1,66 @@
 {
     "Deepseek": {
-        "40": "UnRecoverable",
-        "422": "UnRecoverable",
-        ".*": "RateLimit"
+        "(?<![0-9])(?:408|429)(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:500|503|504)(?![0-9])": "ModelOverload",
+        "(?<![0-9])413(?![0-9])": "PromptTooLong",
+        "(?<![0-9])(?:400|401|402|422)(?![0-9])": "UnRecoverable"
     },
     "Qwen": {
-        "(?=.*429)(?=.*bill)": "UnRecoverable",
-        "429": "RateLimit",
-        "50[03]": "RateLimit",
-        "40": "UnRecoverable",
-        "430": "UnRecoverable",
-        ".*": "UnRecoverable"
+        "InternalError.Algo.InvalidParameter": "UnRecoverable",
+        "Throttling|limit_requests|limit_burst_rate|rate_limit_exceeded|rate_limited|ResourceExhausted|insufficient_quota|too many requests": "RateLimit",
+        "InternalError|internal_error|SystemError|ModelServiceFailed|ServiceUnavailable|service_unavailable|ModelUnavailable|cuda_error|timeout|timed out": "ModelOverload",
+        "context_length_exceeded": "PromptTooLong",
+        "InvalidParameter|InvalidApiKey|invalid_|AccessDenied|access_denied|Forbidden|ModelNotFound|model_not_found|NotFound|DataInspectionFailed|data_inspection_failed|Arrearage|not_implemented": "UnRecoverable"
     },
     "Z.AI": {
-        "(?=.*429)(?=.*130[25])": "RateLimit",
-        "429": "UnRecoverable",
-        "(?=.*400)(?=.*1261)": "PromptTooLong",
-        "400": "UnRecoverable",
-        "401|403|500": "UnRecoverable",
-        ".*": "UnRecoverable"
+        "(?<![0-9])(?:1302|1308|1310)(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:1200|1230|1234|1305)(?![0-9])": "ModelOverload",
+        "Error code: 500": "ModelOverload",
+        "(?<![0-9])1261(?![0-9])": "PromptTooLong",
+        "(?<![0-9])(?:1000|1001|1003|1005|1113|1210|1211|1212|1213|1214|1215|1220|1221|1222|1301|1309|1311|1313|1314|1315|1316|1317|1318|1319|1320|1321)(?![0-9])": "UnRecoverable"
+    },
+    "Z.AI GLM Coding Plan": {
+        "(?<![0-9])(?:1302|1308|1310)(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:1200|1230|1234|1305)(?![0-9])": "ModelOverload",
+        "Error code: 500": "ModelOverload",
+        "(?<![0-9])1261(?![0-9])": "PromptTooLong",
+        "(?<![0-9])(?:1000|1001|1003|1005|1113|1210|1211|1212|1213|1214|1215|1220|1221|1222|1301|1309|1311|1313|1314|1315|1316|1317|1318|1319|1320|1321)(?![0-9])": "UnRecoverable"
     },
     "Kimi": {
-        "40[01]": "UnRecoverable",
-        ".*": "RateLimit"
+        "rate_limit_reached_error": "RateLimit",
+        "client_closed_request": "RateLimit",
+        "engine_overloaded_error": "ModelOverload",
+        "server_error": "ModelOverload",
+        "unexpected_output": "ModelOverload",
+        "server_unavailable": "ModelOverload",
+        "504 Gateway Time-out": "ModelOverload",
+        "Input token length too long": "PromptTooLong",
+        "exceeded_current_quota_error": "UnRecoverable",
+        "content_filter": "UnRecoverable",
+        "invalid_request_error": "UnRecoverable",
+        "invalid_authentication_error": "UnRecoverable",
+        "incorrect_api_key_error": "UnRecoverable",
+        "permission_denied_error": "UnRecoverable",
+        "resource_not_found_error": "UnRecoverable"
     },
     "Xiaomi MiMo": {
-        "429|500|503": "RateLimit",
-        "400|401|402|403|404|421": "UnRecoverable",
-        ".*": "UnRecoverable"
+        "(?<![0-9])429(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:500|503)(?![0-9])": "ModelOverload",
+        "(?<![0-9])(?:40[0-4]|421)(?![0-9])": "UnRecoverable"
     },
     "Xiaomi MiMo Token Plan": {
-        "429|500|503": "RateLimit",
-        "400|401|402|403|404|421": "UnRecoverable",
-        ".*": "UnRecoverable"
+        "(?<![0-9])429(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:500|503)(?![0-9])": "ModelOverload",
+        "(?<![0-9])(?:40[0-4]|421)(?![0-9])": "UnRecoverable"
+    },
+    "MiniMax": {
+        "(?<![0-9])(?:1001|1002|1045|2045|2046|2047|2056|2062)(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:1000|1024|1033|2064|2066|2160)(?![0-9])": "ModelOverload",
+        "(?<![0-9])(?:1004|1008|1026|1027|1039|1040|1041|1042|1043|1044|1046|20132|2013|2014|2022|2037|2038|2039|2042|2043|2048|2049|2051|2052|2053|2054|2057|2061|2067|2068|2069)(?![0-9])": "UnRecoverable"
+    },
+    "MiniMax Token Plan": {
+        "(?<![0-9])(?:1001|1002|1045|2045|2046|2047|2056|2062)(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:1000|1024|1033|2064|2066|2160)(?![0-9])": "ModelOverload",
+        "(?<![0-9])(?:1004|1008|1026|1027|1039|1040|1041|1042|1043|1044|1046|20132|2013|2014|2022|2037|2038|2039|2042|2043|2048|2049|2051|2052|2053|2054|2057|2061|2067|2068|2069)(?![0-9])": "UnRecoverable"
     }
 }

@@ -17,17 +17,18 @@ _LOGGER = get_logger(__name__)
 
 DEFAULT_RULES_PATH: Path = Path(__file__).parent / "error_rules.json"
 
-# provider -> [(预编译正则, 错误类型)]，保持文件顺序（优先级）
-RuleTable = dict[str, list[tuple[re.Pattern, "ErrorType"]]]
-
-_RULES: Optional[RuleTable] = None  # 懒加载缓存，reset_error_rules() 清空
-
 
 class ErrorType(Enum):
     RateLimit = "rate limit"
     ModelOverload = "model overload"
     PromptTooLong = "prompt too long"
     UnRecoverable = "unrecoverable"
+
+
+# provider -> [(预编译正则, 错误类型)]，保持文件顺序（优先级）
+RuleTable = dict[str, list[tuple[re.Pattern, ErrorType]]]
+
+_RULES: Optional[RuleTable] = None  # 懒加载缓存，reset_error_rules() 清空
 
 
 def _parse_rules(raw: dict) -> RuleTable:

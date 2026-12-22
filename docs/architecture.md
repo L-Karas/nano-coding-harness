@@ -116,13 +116,11 @@ length 时延迟执行工具）经 `StepPolicy` 显式化（见 ADR-0003）。
 
 ```json
 {
-    "Qwen": {
-        "(?=.*429)(?=.*bill)": "UnRecoverable",
-        "429": "RateLimit",
-        "50[03]": "RateLimit",
-        "40": "UnRecoverable",
-        "430": "UnRecoverable",
-        ".*": "UnRecoverable"
+    "Deepseek": {
+        "(?<![0-9])(?:408|429)(?![0-9])": "RateLimit",
+        "(?<![0-9])(?:500|503|504)(?![0-9])": "ModelOverload",
+        "(?<![0-9])413(?![0-9])": "PromptTooLong",
+        "(?<![0-9])(?:400|401|402|422)(?![0-9])": "UnRecoverable"
     }
 }
 ```
@@ -133,17 +131,19 @@ length 时延迟执行工具）经 `StepPolicy` 显式化（见 ADR-0003）。
   自定义 provider 不继承内置规则）。仅对实际存在的 provider 配置条目，不提供 `"*"` 之类的通用
   兜底项；
 - value 为「pattern -> `ErrorType` 成员名」映射。pattern 为 Python 正则，对 `str(error)` 执行
-  `re.search(..., re.IGNORECASE)`；**按文件顺序取首个命中的规则**（顺序即优先级），组合条件以
-  前瞻断言表达，如 `"(?=.*429)(?=.*bill)"`；
+  `re.search(..., re.IGNORECASE)`；**按文件顺序取首个命中的规则**（顺序即优先级）；
+- 数字错误码模式应带数字边界断言（如 `(?<![0-9])(?:408|429)(?![0-9])`），避免在 request id 等长
+  数字中被误命中；错误码、错误类型等标识串直接写标识名（如 `context_length_exceeded`）。需要表达
+  「同时包含多个信号」时可用前瞻断言（如 `"(?=.*429)(?=.*bill)"`）；
 - **排序约定**：可恢复类型（`RateLimit` / `ModelOverload`）在前，终态类型（`PromptTooLong` /
-  `UnRecoverable`）在后，`".*"` 置于最后表示该 provider 的默认类型——绝大多数错误属于可恢复类型，
-  前置可减少匹配次数；限定 / 例外规则紧随其所属的通用规则之前（如 Qwen 的 bill 例外位于 `429`
-  之前、Z.AI 的 1302 / 1305 限定位于 `429` 之前）。错误信息同时命中多条规则时，可恢复信号优先，
-  例外限定规则优先于其通用规则；
+  `UnRecoverable`）在后——绝大多数错误属于可恢复类型，前置可减少匹配次数；限定 / 例外规则紧随其
+  所属的通用规则之前（如 Qwen 的 `InternalError.Algo.InvalidParameter` 例外位于 `InternalError`
+  之前）。错误信息同时命中多条规则时，可恢复信号优先，例外限定规则优先于其通用规则；
 - 未命中任何 pattern、provider 无配置条目或规则表为空时，由代码返回 `UnRecoverable`（fail-safe，
-  不会无限重试）；
+  不会无限重试），因此默认类型无需写入文件；如需为某 provider 指定可恢复的默认类型，把
+  `".*": "RateLimit"` 作为最后一条规则写入；
 - 配置错误不抛出异常，加载时逐条记录 error 日志：类型名非法时该条按 `UnRecoverable` 处理（pattern
-  仍然生效，不会落入后面的 `".*"` 规则）；pattern 不是合法正则时丢弃该条；provider 的值为非对象时
+  仍然生效，不会落入后续规则）；pattern 不是合法正则时丢弃该条；provider 的值为非对象时
   该 provider 无可用规则；文件缺失、JSON 语法错误或顶层不是对象时使用空规则集；
 - 规则表采用懒加载并在模块级缓存，由 `bootstrap()` 预热一次（`load_error_rules`）；测试可通过
   `reset_error_rules()` / `load_error_rules(path)` 切换规则文件。
