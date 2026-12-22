@@ -155,6 +155,19 @@
   "Kimi": {
     "base_url": "https://api.moonshot.cn/v1",
     "model_list": {
+      "kimi-k3.2-flash": {
+        "vision": true,
+        "thinking": true,
+        "thinking_level_map": {
+          "minimal": "low",
+          "low": "low",
+          "medium": "high",
+          "high": "high",
+          "max": "max"
+        },
+        "context_length": 1048576,
+        "max_output": 1048576
+      },
       "kimi-k3.1-pro": {
         "vision": true,
         "thinking": true,
@@ -391,6 +404,19 @@
         "context_length": 1000000,
         "max_output": 262144
       },
+      "MiniMax-M4-Highspeed": {
+        "vision": true,
+        "thinking": true,
+        "thinking_level_map": {
+          "minimal": "low",
+          "low": "medium",
+          "medium": "high",
+          "high": "xhigh",
+          "max": "max"
+        },
+        "context_length": 1000000,
+        "max_output": 262144
+      },
       "MiniMax-M3.1-Flash": {
         "vision": true,
         "thinking": true,
@@ -462,6 +488,19 @@
     "base_url": "https://api.minimax.cn/v1",
     "model_list": {
       "MiniMax-M4": {
+        "vision": true,
+        "thinking": true,
+        "thinking_level_map": {
+          "minimal": "low",
+          "low": "medium",
+          "medium": "high",
+          "high": "xhigh",
+          "max": "max"
+        },
+        "context_length": 1000000,
+        "max_output": 262144
+      },
+      "MiniMax-M4-Highspeed": {
         "vision": true,
         "thinking": true,
         "thinking_level_map": {
