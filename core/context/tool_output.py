@@ -12,11 +12,14 @@ import uuid
 
 from core.config import PATHS
 from core.context.truncate import truncate_tool_output
+from core.shared.logger import get_logger
 from core.template import (
     PERSIST_TOOL_MESSAGE_PREFIX,
     PERSIST_TOOL_MESSAGE_SUFFIX,
     PERSIST_TOOL_MESSAGE_TEMPLATE,
 )
+
+_LOGGER = get_logger(__name__)
 
 READ_FILE_TOOL_NAME = "read_file"
 
@@ -52,6 +55,8 @@ def persist_tool_output(tool_call_id: str, full_output: str, preview: str) -> st
     path = PATHS.TOOL_RESULTS_DIR / (f"{tool_call_id}.text" if tool_call_id else f"call-{uuid.uuid4().hex[:8]}.text")
     if not path.exists():
         path.write_text(full_output, encoding="utf-8")
+        _LOGGER.info(f"[Tool Output] persisted {len(full_output)} char(s) to {path} "
+                     f"(call_id={tool_call_id or 'random'})")
 
     return PERSIST_TOOL_MESSAGE_TEMPLATE.format(path=path, preview=preview)
 

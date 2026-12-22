@@ -150,6 +150,8 @@ class _IgnoreRules:
         except OSError as e:  # 只记日志，异常原样上抛（否则一条读不了的规则文件会毫无痕迹）
             _LOGGER.warning(f"[FileWalk] .gitignore unreadable: {gitignore} ({type(e).__name__})")
             raise
+        if "�" in text:  # 有损解码：非 UTF-8 字节被替换，规则语义可能已偏离
+            _LOGGER.warning(f"[FileWalk] .gitignore decoded with replacement chars: {gitignore}")
         for line in text.splitlines():
             rule = _parse_rule(line, repo_rel)
             if rule is not None:

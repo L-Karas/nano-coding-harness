@@ -121,6 +121,7 @@ async def atomic_write(path: Path, text: str, tctx: ToolContext | None = None) -
             tctx.raise_if_cancelled()
         os.replace(tmp, path)
     except OSError as e:
+        _LOGGER.error(f"[File IO] atomic write failed: {path} ({type(e).__name__}: {e.strerror})")
         # 不把临时文件名漏给模型（Windows 的 PermissionError 会把 tmpXXX 带进 str(e)）
         raise OSError(f"cannot write {path}: {e.strerror or e}") from e
     finally:
@@ -151,6 +152,7 @@ def atomic_write_text(path: Path, text: str) -> None:
             os.fsync(f.fileno())
         os.replace(tmp, path)
     except OSError as e:
+        _LOGGER.error(f"[File IO] atomic write (sync) failed: {path} ({type(e).__name__}: {e.strerror})")
         raise OSError(f"cannot write {path}: {e.strerror or e}") from e
     finally:
         if tmp is not None:

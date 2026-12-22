@@ -82,6 +82,8 @@ async def firecrawl_search(query: str, max_results: int = 10) -> tuple[bool, str
             )
         response_json = response.json()
         if not response_json["success"]:
+            _LOGGER.warning(f"[WebSearch] Firecrawl HTTP {response.status_code}: "
+                            f"{preview(response_json)}")
             if response.status_code in (400,):
                 return False, str(response.json()["error"])
             if response.status_code in (401, 402, 403):
@@ -124,6 +126,7 @@ async def tavily_search(query: str, max_results: int = 10) -> tuple[bool, str]:
             )
         response_json = response.json()
         if response.status_code != 200:
+            _LOGGER.warning(f"[WebSearch] Tavily HTTP {response.status_code}: {preview(response_json)}")
             if response.status_code in (401, 429, 433):
                 disable_search_provider("Tavily")
             return False, str(response_json)
@@ -168,6 +171,7 @@ async def exa_search(query: str, max_results: int = 10) -> tuple[bool, str]:
         if response.status_code == 200:
             return True, format_search_result(response_json.get("results", []), provider="Exa")
         else:
+            _LOGGER.warning(f"[WebSearch] Exa HTTP {response.status_code}: {preview(response_json)}")
             if response.status_code in (401, 402):
                 disable_search_provider("Exa")
             return False, response_json.get("error", "")

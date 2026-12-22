@@ -193,6 +193,7 @@ def configure_provider(provider: str, api_key: str) -> None:
         _PROVIDER_AUTH[provider] = {"api_key": api_key}
         _write_json(PATHS.PROVIDER_AUTH_FILE, _PROVIDER_AUTH)
         _clear_explicit_client_cache()  # 显式子代理 client 必须拿到新 key
+        _LOGGER.info(f"[Provider] api key saved for {provider}")
     except Exception as e:
         _LOGGER.exception(f"[Registry] configure provider '{provider}' failed: {type(e).__name__}")
         raise

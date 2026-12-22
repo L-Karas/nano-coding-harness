@@ -8,7 +8,7 @@ from pydantic import Field
 
 from core.config import WORKDIR
 from core.runtime_context import ToolContext
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 from core.tools.file_walk import iter_files, relpath
 from core.tools.ripgrep import has_ripgrep, run_rg
 from core.tools.tool_base import BaseTool
@@ -78,6 +78,7 @@ class Glob(BaseTool):
 
         stdout, stderr, returncode = await run_rg([*args, str(root)], tctx)
         if returncode not in (0, 1):
+            _LOGGER.warning(f"[Glob] rg failed: rc={returncode} err={preview(stderr)} root={root}")
             raise RuntimeError(stderr or f"rg --files failed with exit code {returncode}")
 
         paths = [relpath(root, line) for line in stdout.split("\0") if line]

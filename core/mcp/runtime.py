@@ -89,6 +89,9 @@ async def aget_client_manager() -> "ClientManager":
 
     server_configs = config.read_config()
     config.validate_config(server_configs)
+    servers_cfg = server_configs.get("mcpServers", {})
+    enabled_count = sum(1 for cfg in servers_cfg.values() if config.is_enabled(cfg))
+    _LOGGER.info(f"[MCP Init] config loaded servers={len(servers_cfg)} enabled={enabled_count}")
     manager = ClientManager(server_configs)
     try:
         await manager.connect_all()

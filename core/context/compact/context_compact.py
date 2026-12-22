@@ -187,9 +187,13 @@ async def summarize_history(messages: list, ctx: Any = None,
             "content": SUMMARY_PROMPT_TEMPLATE,
         }
     ]
+    summary_max_tokens = client.clamp_max_tokens(CONFIGMANAGER.config.summary_max_tokens)
+    _LOGGER.info(f"[Compact] summarizing {len(messages)} message(s) with "
+                 f"{getattr(client, 'current_provider', '?')}/{getattr(client, 'current_model', '?')} "
+                 f"max_tokens={summary_max_tokens}")
     stream = await client.get_model_client()(
         messages=request_messages,
-        max_tokens=client.clamp_max_tokens(CONFIGMANAGER.config.summary_max_tokens),
+        max_tokens=summary_max_tokens,
         stream=True
     )
     try:

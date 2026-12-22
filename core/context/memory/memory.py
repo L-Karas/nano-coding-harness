@@ -208,6 +208,7 @@ class MemoryManager:
             found = True
             try:
                 path.unlink()
+                _LOGGER.info(f"[Memory Delete] removed {id}.json from {scope}")
             except Exception:
                 _LOGGER.exception(f"[Memory Delete] unlink failed: {path} (id={id}, scope={scope})")
                 return False

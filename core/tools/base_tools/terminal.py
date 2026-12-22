@@ -84,7 +84,11 @@ class Terminal(BaseTool):
             run_kwargs["stdin"] = subprocess.DEVNULL
         else:
             run_kwargs["input"] = args.stdin_script.encode("utf-8")
-        res = subprocess.run(args.argv, **run_kwargs)
+        try:
+            res = subprocess.run(args.argv, **run_kwargs)
+        except subprocess.TimeoutExpired:
+            _LOGGER.warning(f"[Terminal] timeout after 120s: {preview(self.command)}")
+            raise
         output = (_to_text(res.stdout) + _to_text(res.stderr)).strip()
         detail = _exit_code_error(res.returncode, output)
         if detail:

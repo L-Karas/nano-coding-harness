@@ -64,6 +64,7 @@ def init_harness() -> None:
     for path, default in _json_files().items():
         if not path.exists():
             path.write_text(json.dumps(default, ensure_ascii=False, indent=4), encoding="utf-8")
+            _LOGGER.info(f"[Bootstrap] created default config {path.name}")
     for path in _touch_files():
         path.touch(exist_ok=True)
 

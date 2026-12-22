@@ -178,3 +178,5 @@ def _save_config(configs: dict) -> None:
     atomic_write_text(PATHS.MCP_CONFIG_FILE, json.dumps(configs, ensure_ascii=False, indent=4))
     from .runtime import reload_live_config_in_background  # 延迟导入：避免 config ⇄ runtime 模块级环
     reload_live_config_in_background()
+    _LOGGER.info(f"[MCP Config] saved {PATHS.MCP_CONFIG_FILE} "
+                 f"servers={len(configs.get('mcpServers', {}))}, reload requested")

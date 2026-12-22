@@ -81,4 +81,6 @@ async def streaming_message(
             _LOGGER.warning(f"[Stream] close failed: {type(e).__name__}: {e}")
             raise
 
+    _LOGGER.info(f"[Stream] done chunks={chunks} finish={finish_reason} content={len(content)}ch "
+                 f"reasoning={len(reasoning)}ch tools={len(tool_calls)} usage={'yes' if usage else 'none'}")
     return content, reasoning, tool_calls, finish_reason, usage

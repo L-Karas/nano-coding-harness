@@ -89,6 +89,7 @@ async def defuddle_extract(url: str) -> tuple[bool, str]:
             ["npx", "defuddle", "parse", url, "--md"], executable_path=npx))
         stdout, stderr = await process.communicate()
         if process.returncode != 0:
+            _LOGGER.warning(f"[WebExtract] defuddle exit={process.returncode}: {preview(_to_text(stderr))}")
             raise RuntimeError(_to_text(stderr))
 
         content = _to_text(stdout)

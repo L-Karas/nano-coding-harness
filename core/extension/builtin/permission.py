@@ -57,6 +57,7 @@ def load_rules(path: Path) -> Rules:
         解析出的规则集；文件不可用或内容非法时为空规则。
     """
     if not path.exists():
+        _LOGGER.info(f"[Permission] rules file not found, using empty rules: {path}")
         return Rules()
     try:
         text = path.read_text(encoding="utf-8")
@@ -72,7 +73,11 @@ def load_rules(path: Path) -> Rules:
         _LOGGER.error(
             f"[Permission] rules file top level must be object, all rules ignored: {path}")
         return Rules()
-    return _parse_sections(data)
+    rules = _parse_sections(data)
+    _LOGGER.info(f"[Permission] rules loaded: terminal={len(rules.terminal)} "
+                 f"paths={ {key: len(value) for key, value in rules.paths.items()} } "
+                 f"external_directory={sorted(rules.external_directory)}")
+    return rules
 
 
 def match_command(rules: Rules, command: str) -> list[tuple[str, str]]:

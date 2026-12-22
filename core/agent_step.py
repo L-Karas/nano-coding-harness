@@ -5,6 +5,7 @@ append、落盘与重试。差异经 StepPolicy 与 StepRenderer 显式化（见
 """
 import asyncio
 import json
+import time
 from contextlib import nullcontext
 from dataclasses import dataclass, field
 from itertools import groupby
@@ -159,6 +160,7 @@ async def run_agent_step(
             abort_reason=llm_ctx.abort_reason,
         )
 
+    started = time.monotonic()
     with renderer.working_status():
         try:
             stream = await with_retry_async(
@@ -178,6 +180,12 @@ async def run_agent_step(
     with renderer.thinking_status(), renderer.scope():
         content, reasoning_content, tool_calls, finish_reason, usage = await streaming_message(
             stream, on_text=renderer.on_text)
+
+    token_usage = usage or {}
+    _LOGGER.info(f"[Model Call] finish={finish_reason} prompt={token_usage.get('prompt_tokens')} "
+                 f"completion={token_usage.get('completion_tokens')} "
+                 f"reasoning={token_usage.get('reasoning_tokens')} tools={len(tool_calls)} "
+                 f"chars={len(content)} elapsed={time.monotonic() - started:.1f}s")
 
     assistant_message = {
         "role": "assistant",
@@ -407,6 +415,7 @@ async def _run_tools(
             ]
 
             runnable = [item for item in prepared if item.outcome is None]
+            started_at: dict[int, float] = {}
             if runnable:
                 with renderer.working_status():
                     for item in runnable:
@@ -415,6 +424,7 @@ async def _run_tools(
 
                     tasks = []
                     for item in runnable:
+                        started_at[id(item)] = time.monotonic()
                         task = asyncio.create_task(pool.execute(item.tool_name, item.tool_args, tctx))
                         if tctx.agent_run:
                             tctx.agent_run.track(task)
@@ -445,6 +455,9 @@ async def _run_tools(
                 outcome = item.outcome
                 output = outcome.content
                 is_error = outcome.is_error
+                if id(item) in started_at:
+                    _LOGGER.info(f"[Tool] {item.tool_name} {'error' if is_error else 'ok'} "
+                                 f"in {time.monotonic() - started_at[id(item)]:.2f}s out={len(output)}ch")
                 if not is_error and not outcome.is_cancelled:
                     attachments.extend(outcome.images)
                 # 失败 / 取消的结果没有落盘：预览 diff 既不渲染也不落 payload

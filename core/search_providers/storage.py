@@ -47,7 +47,11 @@ def _save(data: dict[str, dict]) -> None:
     """
     path = PATHS.WEB_SEARCH_AUTH_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding="utf-8")
+    try:
+        path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding="utf-8")
+    except Exception:
+        _LOGGER.exception(f"[Web Search Auth] write failed: {path} ({len(data)} provider(s))")
+        raise
 
 
 def save_api_key(provider: str, api_key: str) -> None:
@@ -63,6 +67,7 @@ def save_api_key(provider: str, api_key: str) -> None:
     data = load_api_keys()
     data[provider] = {"api_key": api_key}
     _save(data)
+    _LOGGER.info(f"[Web Search Auth] saved credential for {provider} to {PATHS.WEB_SEARCH_AUTH_FILE}")
 
 
 def delete_api_key(provider: str) -> None:
@@ -78,3 +83,4 @@ def delete_api_key(provider: str) -> None:
     if data.pop(provider, None) is None:
         return
     _save(data)
+    _LOGGER.info(f"[Web Search Auth] removed credential for {provider} from {PATHS.WEB_SEARCH_AUTH_FILE}")
