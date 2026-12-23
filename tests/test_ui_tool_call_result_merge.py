@@ -137,7 +137,7 @@ def test_orphan_result_keeps_standalone_card():
     asyncio.run(main())
 
 
-def test_args_capped_at_four_lines():
+def test_args_capped_at_args_max_lines():
     args = list(range(15))  # 参数 JSON 共 17 行
 
     async def main() -> None:
@@ -146,12 +146,12 @@ def test_args_capped_at_four_lines():
                 render.render_tool_call("c1", "terminal", args)
                 await pilot.pause(0.1)
                 body = app.query("#chat .card.tool .card-body").first()
-                assert blocks.TOOL_ARGS_MAX_LINES == 4
+                assert blocks.TOOL_ARGS_MAX_LINES == 3
                 assert body.has_class("-expandable")
                 assert body.size.height == 1 + blocks.TOOL_ARGS_MAX_LINES + 1, \
-                    "标题 1 行 + 参数 4 行 + 折叠提示 1 行"
+                    "标题 1 行 + 参数 3 行 + 折叠提示 1 行"
                 hint = body.render_line(body.size.height - 1).text
-                assert "truncated 13 lines" in hint, hint
+                assert "truncated 14 lines" in hint, hint
 
     asyncio.run(main())
 

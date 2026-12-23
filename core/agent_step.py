@@ -330,7 +330,7 @@ async def _prepare_tool_call(
             item.outcome = invalid
             return item
         bg_id = start_background_task(call, pool, tctx)
-        item.outcome = ToolResult(content=BACKGROUND_STARTED_PROMPT.format(task_id=bg_id))
+        item.outcome = ToolResult(content=BACKGROUND_STARTED_PROMPT.format(tool=tool_name, task_id=bg_id))
         return item
 
     return item

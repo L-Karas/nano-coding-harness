@@ -47,7 +47,7 @@ class Terminal(BaseTool):
     command: str = Field(description="The shell command to execute.")
     should_run_in_background: bool = Field(default=False,
                                            description="Run the command without blocking the turn: returns a "
-                                                       "`[Background task started]` placeholder immediately, and the "
+                                                       "`[Background task]` placeholder immediately, and the "
                                                        "real output arrives later as a "
                                                        "`<background-task-notification>`. Use for long-running "
                                                        "processes (dev server, watch mode, slow build/test) whose "

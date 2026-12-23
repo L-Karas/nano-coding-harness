@@ -73,7 +73,7 @@ CONTINUATION_PROMPT = INJECTION_MESSAGES_TEMPLATE.format(
 USER_INTERRUPT_PROMPT = "[User interrupted]"
 BACKGROUND_CANCELLED_PROMPT = "[Background task cancelled]"
 BACKGROUND_STARTED_PROMPT = (
-    "[Background task `{task_id}` started] "
-    "Result will arrive with a `<background-task-notification>` tag."
+    "[Background task] Tool `{tool}` is running in the background, task id: `{task_id}`; "
+    "the result will be returned automatically in a `<background-task-notification>` tag."
 )
 TOOL_ABORTED_PROMPT = TOOL_ERROR_MESSAGE_TEMPLATE.format(detail="tool call aborted before execution")

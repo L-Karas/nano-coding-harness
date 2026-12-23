@@ -15,8 +15,8 @@ from rich.text import Text
 
 from core.template import TOOL_ERROR_PREFIX, UNKNOWN_TOOL_PREFIX
 
-DEFAULT_MAX_LINES = 10  # 可折叠正文默认行数上限（渲染宽度下换行的视觉行）
-TOOL_ARGS_MAX_LINES = 4  # 工具调用卡参数段上限：结果到达后卡片仍保持紧凑
+DEFAULT_MAX_LINES = 8  # 可折叠正文默认行数上限（渲染宽度下换行的视觉行）
+TOOL_ARGS_MAX_LINES = 3  # 工具调用卡参数段上限：结果到达后卡片仍保持紧凑
 
 DIM = "dim #e2e8f0"  # 卡片正文（暗灰）
 _DIFF_STYLES = {"+": "#b5bd68", "-": "#f87171"}  # diff 行：+ 绿 / - 淡红，其余 dim

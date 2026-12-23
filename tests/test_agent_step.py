@@ -234,7 +234,7 @@ def test_background_routing_respects_policy(monkeypatch):
 
     outcome = _run(monkeypatch, [("", "", [_tool_call()], "tool_calls", None)],
                    policy=StepPolicy(use_extensions=False, background=True))
-    assert started and outcome.followup_messages[0]["content"].startswith("[Background task `bg-1` started]")
+    assert started and outcome.followup_messages[0]["content"].startswith("[Background task] Tool `echo`")
 
     started.clear()
     _run(monkeypatch, [("", "", [_tool_call()], "tool_calls", None)])
@@ -279,7 +279,7 @@ def test_background_route_sees_rewritten_call_arguments(monkeypatch):
                    policy=StepPolicy(use_extensions=True, background=True))
     assert started
     assert json.loads(started[0].function.arguments) == {"command": "ls -la"}
-    assert outcome.followup_messages[0]["content"].startswith("[Background task `bg-1` started]")
+    assert outcome.followup_messages[0]["content"].startswith("[Background task] Tool `terminal`")
 
 
 def test_renderer_receives_tool_call_and_result(monkeypatch):
@@ -328,7 +328,23 @@ def test_valid_background_args_still_start_task(monkeypatch):
                                        pool=ToolPool({"spawn_subagent": SpawnSubagent}))
 
     assert len(started) == 1
-    assert outcome.followup_messages[0]["content"].startswith("[Background task `bg-1` started]")
+    content = outcome.followup_messages[0]["content"]
+    assert content.startswith("[Background task] Tool `spawn_subagent`")
+    assert "task id: `bg-1`" in content
+    assert "<background-task-notification>" in content
+
+
+def test_background_placeholder_names_terminal_tool(monkeypatch):
+    """terminal 的后台占位：写明工具名与任务 id，并告知结果会自动回流。"""
+    args = {"command": "ls", "should_run_in_background": True}
+    started, outcome = _run_background(monkeypatch, "terminal", args,
+                                       pool=ToolPool({"terminal": Terminal}))
+
+    assert len(started) == 1
+    content = outcome.followup_messages[0]["content"]
+    assert content == ("[Background task] Tool `terminal` is running in the background, "
+                       "task id: `bg-1`; the result will be returned automatically in a "
+                       "`<background-task-notification>` tag.")
 
 
 def test_background_placeholder_runs_after_tool_and_renders_result(monkeypatch):
@@ -342,7 +358,7 @@ def test_background_placeholder_runs_after_tool_and_renders_result(monkeypatch):
                    policy=StepPolicy(use_extensions=True, background=True), renderer=renderer)
 
     content = outcome.followup_messages[0]["content"]
-    assert content.startswith("[Background task `bg-1` started]")
+    assert content.startswith("[Background task] Tool `echo`")
     assert hooks == [(content, False)]
     assert rendered == [(content, False)]
 
