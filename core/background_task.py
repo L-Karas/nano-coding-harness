@@ -46,7 +46,7 @@ def threadsafe_cancel(task: asyncio.Future) -> Callable[[], None]:
 _CMD_SEP = re.compile(r"&&|\|\||[;&|\n]")
 _WORD = re.compile(r"[A-Za-z0-9_./+@=-]+")
 _WRAPPERS = {"sudo", "time", "env", "command", "nohup", "exec"}
-_ALWAYS_SLOW = {"make", "pytest", "sleep", "install", "build", "deploy", "compile"}
+_ALWAYS_SLOW = {"make", "pytest", "install", "build", "deploy", "compile"}
 _SLOW_SUBCMDS = {  # 这些命令只有跟了慢子命令才算慢：npm test 慢，npm run lint 不慢
     "pip": {"install"}, "pip3": {"install"}, "uv": {"sync"},
     "npm": {"install", "ci", "test"}, "pnpm": {"install", "test"}, "yarn": {"install", "test"},

@@ -7,7 +7,6 @@ from core.background_task import is_slow_operation
 SLOW = [
     "make -j4",
     "pytest -x",
-    "sleep 30",
     "pip install requests",
     "sudo npm install",
     "docker build -t x .",
@@ -27,6 +26,8 @@ FAST = [
     "cd build && node index.js",
     "test -f dist/app.js",
     "npm run lint",
+    "sleep 30",
+    "cd /tmp && sleep 5",
 ]
 
 

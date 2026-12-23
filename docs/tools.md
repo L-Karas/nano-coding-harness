@@ -69,7 +69,7 @@ MCP 结果中的 `ImageContent` 与 `read_file` 的图片走同一条注入链�
 ## 后台任务
 
 `should_run_background()` 据此判定：`terminal` 显式传 `should_run_in_background=true`，
-或命令命中慢命令启发式（`make` / `pytest` / `sleep` / `pip install` / `npm test` / `cargo build` 等，
+或命令命中慢命令启发式（`make` / `pytest` / `pip install` / `npm test` / `cargo build` 等，
 只看每条子命令的命令词，宁可漏判不误判）。
 
 命中后先预检工具名与参数：未知工具或参数非法直接返回失败结果，不登记后台任务（MCP 工具
