@@ -9,18 +9,18 @@ from core.tools.tool_base import BaseTool
 
 
 class SaveMemory(BaseTool):
-    """Save long-term memories, user preferences,
-    and key contextual data across sessions—so every interaction picks up right where the last one left off,
-    delivering a consistent, personalized experience whenever the user returns."""
-    title: str = Field(description="Short identifier (e.g. prefer tabs, db schema)")
-    content: str = Field(description="Full memory content (multi-line OK)")
+    """Save a memory for future sessions."""
+    title: str = Field(description="Short name, e.g. prefer tabs")
+    content: str = Field(description="Full text of the memory.")
     mem_type: Literal["user", "feedback", "project", "reference"] = Field(
-        description="user=preferences, feedback=corrections, "
-                    "project=non-obvious project conventions or decision reasons, "
-                    "reference=external resource pointers")
+        description="user=preferences; feedback=corrections; "
+                    "project=conventions or decisions; "
+                    "reference=external resources")
     scope: MemoryScope = Field(
         default="local",
-        description="local = only this working directory; global = shared across working directories")
+        description="local=current working directory only (default); "
+                    "global=all working directories; "
+                    "use global only for facts that apply to any project")
 
     agent_type: set = {"main"}
     parallel_safe: bool = True
