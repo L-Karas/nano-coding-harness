@@ -13,14 +13,13 @@ class SaveMemory(BaseTool):
     title: str = Field(description="Short name, e.g. prefer tabs")
     content: str = Field(description="Full text of the memory.")
     mem_type: Literal["user", "feedback", "project", "reference"] = Field(
-        description="user=preferences; feedback=corrections; "
-                    "project=conventions or decisions; "
-                    "reference=external resources")
+        description="Kind of memory: `user` for preferences, `feedback` for corrections, "
+                    "`project` for conventions or decisions, `reference` for external resources")
     scope: MemoryScope = Field(
         default="local",
-        description="local=current working directory only (default); "
-                    "global=all working directories; "
-                    "use global only for facts that apply to any project")
+        description="`local` (default) restricts the memory to the current working directory; "
+                    "`global` shares it across all working directories, for facts that apply "
+                    "to any project")
 
     agent_type: set = {"main"}
     parallel_safe: bool = True
