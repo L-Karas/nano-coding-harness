@@ -180,7 +180,7 @@ see [`docs/tui.md`](docs/tui.md).
 | `Esc` | Dismiss candidates; deny the pending permission request; otherwise interrupt the current turn |
 | `Ctrl+C` | Does not exit (copies text when there is a selection); use `/exit` or `Ctrl+Q` to exit |
 | `Ctrl+←` / `Ctrl+→` | Widen/narrow the Information panel (20%–40%); when collapsed, `Ctrl+←` expands it, and `Ctrl+→` at the narrowest width collapses it |
-| Mouse | In most dialog lists, clicking a row is the same as `Enter` (in the unregister dialog a click only selects); chat cards and Information panel sections/entries are clickable; a `■` at the end of a running Background Tasks / Subagents row stops that specific item (handles remain valid across turns, see [ADR-0009](docs/adr/0009-background-cancel.md)); in `/settings`, clicking a toggle or dropdown option persists the change immediately, and clicking an input enters edit mode |
+| Mouse | In most dialog lists, clicking a row is the same as `Enter` (in the unregister dialog a click only selects); chat cards and Information panel sections/entries are clickable; a `■` at the end of a running Background Tasks / Subagents row stops that specific item (handles remain valid across turns, see [ADR-0009](docs/adr/0009-background-cancel.md)); in `/settings`, clicking a dropdown option persists the change immediately, and clicking an input enters edit mode |
 
 `Ctrl+J` inserts a newline in every terminal; `Shift+Enter` / `Ctrl+Enter` only work in terminals that support the
 kitty keyboard protocol; terminals without it treat both keys as `Enter` and send the message.

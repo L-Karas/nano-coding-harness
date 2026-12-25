@@ -1,4 +1,4 @@
-"""冒烟自检 · /settings：AgentConfig 表单预填 / 两段式 Enter（先编辑后保存）/ 开关 Enter 切换落盘 /
+"""冒烟自检 · /settings：AgentConfig 表单预填 / 两段式 Enter（先编辑后保存）/ 布尔下拉 On-Off 落盘 /
 非法值留在窗内 / Esc 关窗。"""
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ import tempfile
 from pathlib import Path
 
 import core.config as config_mod
-from textual.widgets import Input, Select, Static, Switch
+from textual.widgets import Input, OptionList, Select, Static
 
 from core.tui.screens import SettingsScreen
 from smoke._util import assert_scrollbar_style, prompt_of, settle, type_query
@@ -47,7 +47,7 @@ async def run(app, pilot) -> None:
                 str(config_mod.AgentConfig.model_fields["default_max_tokens"].default)
             assert form.query_one("#set-compact_trigger_tokens", Input).value == \
                 str(config_mod.AgentConfig.model_fields["compact_trigger_tokens"].default)
-            assert form.query_one("#set-auto_compact", Switch).value is True
+            assert form.query_one("#set-auto_compact", Select).value is True
             # 未设置：空值 → 占位显示 prompt 提示（选项表首项为占位行，值为 Select.NULL）
             assert msel.is_blank() and msel.prompt == "Select a model", (msel.value, msel.prompt)
             labels = [p.plain if hasattr(p, "plain") else p for p, _value in msel._options]
@@ -101,13 +101,12 @@ async def run(app, pilot) -> None:
             body.scroll_home(animate=False)
             await settle(pilot)
             rows = list(form.query(".field-row"))
-            switches = list(form.query(".switch-row"))
-            assert len(rows) == 11 and len(switches) == 4, \
-                f"设置表单应为 11 个字段行 + 4 个开关行: {len(rows)} / {len(switches)}"
+            assert len(rows) == 15 and not list(form.query(".switch-row")), \
+                f"设置表单应为 15 个字段行（布尔参数同为下拉，无开关行）: {len(rows)}"
             # 字段行无下划线（高 1 行），输入控件自身也无边框
             assert all(not r.styles.border_top[0] and not r.styles.border_bottom[0]
                        and r.styles.height.value == 1 for r in rows), "字段行不应有下划线"
-            # 每行左侧显示人类可读参数名（与开关行标签同一展示风格，而非字段名）
+            # 每行左侧显示人类可读参数名（所有字段同一展示风格，而非字段名）
             field_labels = list(form.query(".field-label"))
             labels = [str(w.render()) for w in field_labels]
             assert labels == ["Default model", "Default sub model", "Default fallback model",
@@ -115,28 +114,30 @@ async def run(app, pilot) -> None:
                               "Approval mode",
                               "Default max tokens", "Escalated max tokens",
                               "Summary max tokens", "Compact trigger tokens",
-                              "Compact reserve tokens"], labels
-            # 字段标签与开关标签同色（此时焦点在 default_model 行，末行标签必为非聚焦态）
-            switch_label = form.query_one(".switch-label", Static)
-            assert field_labels[-1].styles.color == switch_label.styles.color, \
-                (field_labels[-1].styles.color, switch_label.styles.color)
-            # 参数名与开关名左对齐；控件右缘与开关右缘对齐（行内边距一致）
+                              "Compact reserve tokens",
+                              "Auto compact context", "Experimental tools",
+                              "Deferred tool loading", "Deferred skill loading"], labels
+            # 非聚焦行参数名同色（此时焦点在 default_model 行，其余标签必为正常前景）
+            unfocused = field_labels[1:]
+            assert all(w.styles.color == unfocused[0].styles.color for w in unfocused), \
+                [str(w.styles.color) for w in unfocused]
+            # 参数名左对齐；控件右缘对齐（输入框与下拉行内边距一致）
             # 字段左侧 = 主体内容区左缘（主体 padding 1 同 OptionList 默认内边距）→ 与
             # /sessions、/skills 列表项左缘一致
             assert field_labels[0].region.x == body.region.x + int(body.styles.padding.left), \
                 (field_labels[0].region, body.region)
-            assert field_labels[-1].region.x == switch_label.region.x, \
-                (field_labels[-1].region.x, switch_label.region.x)
+            assert field_labels[-1].region.x == field_labels[0].region.x, \
+                (field_labels[-1].region.x, field_labels[0].region.x)
             input_widget = form.query_one("#set-default_max_tokens", Input)
-            switch_widget = form.query_one("#set-auto_compact", Switch)
+            bool_widget = form.query_one("#set-auto_compact", Select)
             assert (input_widget.region.x + input_widget.region.width
-                    == switch_widget.region.x + switch_widget.region.width), \
-                (input_widget.region, switch_widget.region)
+                    == bool_widget.region.x + bool_widget.region.width), \
+                (input_widget.region, bool_widget.region)
             assert all(not i.styles.border_top[0] and not i.styles.border_left[0]
                        for i in form.query("#settings-picker Input")), "输入框应无自身边框"
-            # 开关同注册模型窗：去边框 + 透明底（否则 tall 边框变厚、滑块加粗）
+            # 下拉控件同输入框：去边框 + 透明底（Select 默认 tall 边框）
             assert all(not s.styles.border_top[0] and s.styles.background.a == 0
-                       for s in form.query("#settings-picker Switch")), "开关应为无边框透明底"
+                       for s in form.query("#settings-picker Select")), "下拉应为无边框透明底"
             # thinking level 下拉浮层：圆角边框 + ansi_default 底（同注册模型窗提供方下拉）
             overlay = form.query_one("#set-default_thinking_level > SelectOverlay")
             assert str(overlay.styles.border_top[0]) == "round", "下拉浮层应为圆弧边框"
@@ -218,16 +219,20 @@ async def run(app, pilot) -> None:
             assert saved["default_sub_model_thinking_level"] == "max", saved
             assert saved["default_max_tokens"] == 16000, saved
             fsel.clear()  # 清空 fallback（空白 → 存空串），随下一次保存落盘
-            # 开关除外：空格不生效；Enter 直接切换并保存（落盘一次到位）
-            auto = form.query_one("#set-auto_compact", Switch)
+            # 布尔下拉：空格不生效；Enter 展开浮层 → ↓ 到 Off → Enter 确认并保存
+            auto = form.query_one("#set-auto_compact", Select)
+            assert auto.value is True, auto.value
             auto.focus()
             await settle(pilot)
             await pilot.press("space")
             await settle(pilot)
-            assert auto.value is True, "空格不应切换开关"
+            assert auto.value is True and not auto.expanded, "空格不应改变布尔下拉"
             await pilot.press("enter")
             await settle(pilot)
-            assert auto.value is False, "Enter 应直接切换开关"
+            assert auto.expanded, "Enter 应展开布尔下拉浮层"
+            await pilot.press("down", "enter")
+            await settle(pilot)
+            assert auto.value is False, "↓ 到 Off 并确认应选中 False"
             saved = json.loads(setting_file.read_text(encoding="utf-8"))
             assert saved["auto_compact"] is False, saved
             assert saved["default_max_tokens"] == 16000, saved
@@ -240,16 +245,21 @@ async def run(app, pilot) -> None:
             assert config_mod.AgentConfigManager.load_config().config.default_max_tokens == 16000
             assert config_mod.CONFIGMANAGER.config.default_max_tokens == 16000, "保存后运行时单例未刷新"
             assert isinstance(app.screen_stack[-1], SettingsScreen), "保存后不应关窗"
-            # 鼠标：点开关直接切换并落盘
-            exp = form.query_one("#set-enable_experimental_tools", Switch)
+            # 鼠标：点布尔下拉展开浮层 → 点 On 选项即选中并落盘
+            exp = form.query_one("#set-enable_experimental_tools", Select)
             exp.scroll_visible()
             await settle(pilot)
-            before = exp.value
+            assert exp.value is False, exp.value
             await pilot.click("#set-enable_experimental_tools")
             await settle(pilot)
-            assert exp.value is not before, "单击开关应切换"
+            assert exp.expanded, "单击布尔下拉应展开浮层"
+            exp_overlay = exp.query_one(OptionList)
+            await pilot.click(exp_overlay,
+                              offset=(2, exp_overlay.gutter.top + exp_overlay._index_to_line[0]))
+            await settle(pilot)
+            assert exp.value is True and not exp.expanded, exp.value
             saved = json.loads(setting_file.read_text(encoding="utf-8"))
-            assert saved["enable_experimental_tools"] is exp.value, "单击开关应落盘"
+            assert saved["enable_experimental_tools"] is True, "点 On 选项应落盘"
             # 鼠标：点锁定输入框进入编辑态（全选），输入后 Enter 落盘
             summary = form.query_one("#set-summary_max_tokens", Input)
             summary.scroll_visible()

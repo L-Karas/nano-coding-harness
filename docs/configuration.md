@@ -85,8 +85,9 @@ web search 与网页提取用的 API key，与模型 provider 的 `core/client/`
 ## `/settings` 参数一览
 
 `/settings` 弹窗编辑 `.nano-harness/.settings.json` 的 `AgentConfig` 参数。交互：↑/↓ 或 Tab 切字段，
-Enter 进入编辑态、再次 Enter 校验全部字段并落盘；开关 Enter 或点击直接切换并落盘；Esc 关窗
-（未保存的改动丢弃）。数字字段留空 = 回退 `AgentConfig` 默认值（没有“未设置”语义）；
+Enter 进入编辑态、再次 Enter 校验全部字段并落盘；下拉在浮层里确认选项的 Enter 即第二次 Enter
+（布尔参数同为下拉，选项 On / Off）；Esc 关窗（未保存的改动丢弃）。
+数字字段留空 = 回退 `AgentConfig` 默认值（没有“未设置”语义）；
 未在表单中的字段（`max_retries`、`max_recovery_retries`、`base_retry_delay_ms`、`compact_type`）
 保存时原样保留。下表「窗口显示名」是窗口左侧的短语，「字段」是落盘键名。
 
@@ -126,7 +127,7 @@ Enter 进入编辑态、再次 Enter 校验全部字段并落盘；开关 Enter 
 
 | 窗口显示名 | 字段 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| Auto compact context | `auto_compact` | 开 | 每回合 `prepare_messages` 是否做摘要压缩；关闭时只截断超长工具输出，超长历史可能由 API 报 context 超限；页脚占用条提示同步改为 `(auto-compact off)` |
+| Auto compact context | `auto_compact` | On | 每回合 `prepare_messages` 是否做摘要压缩；关闭时只截断超长工具输出，超长历史可能由 API 报 context 超限；页脚占用条提示同步改为 `(auto-compact off)` |
 | Compact trigger tokens | `compact_trigger_tokens` | `500000` | 历史估算 token 超过它触发压缩；有效阈值按当前模型窗口动态解析（规则见 [`context-compaction.md`](context-compaction.md)），无可用窗口时为 0（不压缩） |
 | Compact reserve tokens | `compact_reserve_tokens` | `50000` | 自动压缩后保留的最近消息 token 预算；封顶有效触发阈值 |
 
@@ -136,9 +137,9 @@ Enter 进入编辑态、再次 Enter 校验全部字段并落盘；开关 Enter 
 
 | 窗口显示名 | 字段 | 默认 | 说明 |
 | --- | --- | --- | --- |
-| Enable experimental tools | `enable_experimental_tools` | 关 | 放开标注 `experimental` 的工具，预留给后续实验性工具：主 / 子代理装配把它传入 `assemble_tool_pool(enable_experimental=…)`，按 `BaseTool.experimental` 过滤；当前内置工具均未标注，开关开 / 关结果相同 |
-| Enable deferred tool loading | `enable_defer_tools` | 关 | 预留开关：按需（延迟）加载工具 schema；当前无实现，暂不生效 |
-| Enable deferred skill loading | `enable_defer_skills` | 关 | 预留开关：按需（延迟）加载技能清单；当前无实现，暂不生效 |
+| Experimental tools | `enable_experimental_tools` | Off | 放开标注 `experimental` 的工具，预留给后续实验性工具：主 / 子代理装配把它传入 `assemble_tool_pool(enable_experimental=…)`，按 `BaseTool.experimental` 过滤；当前内置工具均未标注，On / Off 结果相同 |
+| Deferred tool loading | `enable_defer_tools` | Off | 预留开关：按需（延迟）加载工具 schema；当前无实现，暂不生效 |
+| Deferred skill loading | `enable_defer_skills` | Off | 预留开关：按需（延迟）加载技能清单；当前无实现，暂不生效 |
 
 ## 上下文压缩参数
 

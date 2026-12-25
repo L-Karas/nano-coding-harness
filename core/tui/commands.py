@@ -218,7 +218,7 @@ class _CommandFlow:
         self.push_screen(LoginScreen(), callback=lambda _: self._refresh_footer())
 
     def _open_settings(self) -> None:
-        """/settings：AgentConfig 参数表单；Enter 两段式（先编辑后保存，开关直接切换保存），Esc 关闭。"""
+        """/settings：AgentConfig 参数表单；Enter 两段式（先编辑后保存），Esc 关闭。"""
         self.push_screen(SettingsScreen())
 
     # ---------- 会话历史 ----------

@@ -1,8 +1,8 @@
-"""设置窗鼠标通路：预填不落盘；点开关 / 点下拉选项 / 点输入框编辑后 Enter 都落盘。"""
+"""设置窗鼠标通路：预填不落盘；点下拉选项 / 点输入框编辑后 Enter 都落盘。"""
 import asyncio
 from types import SimpleNamespace
 
-from textual.widgets import Input, OptionList, Select, Switch
+from textual.widgets import Input, OptionList, Select
 
 import core.tui.screens.settings as settings_mod
 from core.config import AgentConfig
@@ -41,15 +41,21 @@ def test_settings_mouse_click_paths_persist(monkeypatch):
             saved = _FakeConfigManager.saved
             assert saved == [], "开窗预填不应落盘"
 
-            # 点开关：切换并落盘（窗口高度同 /sessions：先滚到可见区再点）
-            switch = form.query_one("#set-auto_compact", Switch)
-            assert switch.value is True
-            switch.scroll_visible(animate=False)
+            # 点布尔下拉的选项：选中并落盘（窗口高度同 /sessions：先滚到可见区再点）
+            auto_compact = form.query_one("#set-auto_compact", Select)
+            assert auto_compact.value is True
+            auto_compact.scroll_visible(animate=False)
             await pilot.pause()
             await pilot.click("#set-auto_compact")
             await pilot.pause()
-            assert switch.value is False, "单击开关应切换"
-            assert saved and saved[-1]["auto_compact"] is False, "单击开关应落盘"
+            assert auto_compact.expanded, "单击下拉应展开浮层"
+            overlay = auto_compact.query_one(OptionList)  # 选项顺序 On / Off：点 Off
+            await pilot.click(overlay,
+                              offset=(2, overlay.gutter.top + overlay._index_to_line[1]))
+            await pilot.pause()
+            assert auto_compact.value is False, auto_compact.value
+            assert not auto_compact.expanded
+            assert saved and saved[-1]["auto_compact"] is False, "点 Off 选项应落盘"
 
             # 点锁定输入框：进入编辑态（等同第一次 Enter），输入后 Enter 落盘
             tokens = form.query_one("#set-default_max_tokens", Input)
@@ -90,7 +96,7 @@ def test_settings_mouse_click_paths_persist(monkeypatch):
                 f"Tab 应切到下一字段: {form.focused.id}"
 
             # 焦点边界：滚动主体不参与焦点链（Tab / Shift+Tab 只在字段间回环；点参数名不移焦点）
-            last = form.query_one("#set-enable_defer_skills", Switch)
+            last = form.query_one("#set-enable_defer_skills", Select)
             last.focus()
             await pilot.pause()
             await pilot.press("tab")

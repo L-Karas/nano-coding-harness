@@ -1,14 +1,15 @@
 """设置弹窗（/settings）：编辑 AgentConfig 参数；Enter 两段式（先编辑，再保存），Esc 关闭。
 
-表单格式照注册弹窗：.field-row（左侧参数显示名 + 无边框控件）+ 开关行 + 提示行。
+表单格式照注册弹窗：.field-row（左侧参数显示名 + 无边框控件）+ 提示行。
 模型字段为下拉框（选项来自 core.client.get_model_list，值为 'provider:model'）；
 thinking level / approval mode 为固定选项下拉框，样式与模型下拉一致；
+布尔参数同为固定选项下拉框（选项 On / Off，值 True / False）；
 打开时按当前配置预填。交互约定（见 SettingsScreen）：
 - 浏览态字段锁定：打字 / 空格不生效，↑/↓ 或 Tab 切字段；
 - Enter 进入编辑态（输入框解锁全选、下拉展开）；编辑后再次 Enter 校验全部字段并写盘，成功后留在窗内；
 - 下拉在浮层里确认选项的那个 Enter 即第二次 Enter（确认 + 落盘）；鼠标点选项同路径即时落盘；
-- 开关例外：Enter / 鼠标点击直接切换并写盘；鼠标点锁定输入框即进入编辑态；
-  焦点移开即退出编辑态（未保存输入回退到编辑前值），下个字段第一次 Enter 重新进入编辑态。
+- 鼠标点锁定输入框即进入编辑态；焦点移开即退出编辑态（未保存输入回退到编辑前值），
+  下个字段第一次 Enter 重新进入编辑态。
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from textual.app import ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widget import Widget
-from textual.widgets import Input, Select, Static, Switch
+from textual.widgets import Input, Select, Static
 
 from core.config import AgentConfig, AgentConfigManager, ApprovalMode
 from core.shared.logger import get_logger
@@ -46,8 +47,10 @@ _NUMBER_FIELDS: dict[str, type] = {
     "compact_trigger_tokens": int,
     "compact_reserve_tokens": int,
 }
+# 布尔字段：顺序即表单顺序；控件为下拉，选项与落盘值见 _BOOL_OPTIONS
 _BOOL_FIELDS = ("auto_compact", "enable_experimental_tools", "enable_defer_tools", "enable_defer_skills")
-# 字段名 → 窗口左侧显示短语（与开关行标签同一展示风格）；控件 id 与存储仍用字段名
+_BOOL_OPTIONS: tuple[tuple[str, bool], ...] = (("On", True), ("Off", False))  # 顺序即浮层顺序（On 在前）
+# 字段名 → 窗口左侧显示短语（所有字段同一标签样式）；控件 id 与存储仍用字段名
 _FIELD_LABELS: dict[str, str] = {
     "default_model": "Default model",
     "default_sub_model": "Default sub model",
@@ -61,9 +64,9 @@ _FIELD_LABELS: dict[str, str] = {
     "compact_trigger_tokens": "Compact trigger tokens",
     "compact_reserve_tokens": "Compact reserve tokens",
     "auto_compact": "Auto compact context",
-    "enable_experimental_tools": "Enable experimental tools",
-    "enable_defer_tools": "Enable deferred tool loading",
-    "enable_defer_skills": "Enable deferred skill loading",
+    "enable_experimental_tools": "Experimental tools",
+    "enable_defer_tools": "Deferred tool loading",
+    "enable_defer_skills": "Deferred skill loading",
 }
 
 _FIELD_ID = "set-{}"  # 控件 id：字段名（下划线原样）→ #set-default_max_tokens
@@ -157,7 +160,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
 
     两段式 Enter：浏览态字段只读，Enter 进入编辑态（输入框解锁并全选、下拉展开），
     再次 Enter 校验全部字段并落盘（不关窗）；下拉在浮层里确认选项的 Enter 即第二次；
-    开关例外，Enter / 鼠标点击直接切换并落盘；鼠标点锁定输入框进入编辑态、点下拉选项即选中落盘。
+    鼠标点锁定输入框进入编辑态、点下拉选项即选中落盘。
     焦点移到别的字段即退出编辑态，未保存的输入回退到编辑前值（下次 Enter 重新进入编辑态）。
     值非法 / 写盘失败 notify 留在窗内；Esc 关窗（未保存的改动丢弃）。
     未在表单中的参数（如 compact_type）保存时原样保留。"""
@@ -166,7 +169,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
 
     _editing: Widget | None = None  # 当前处于编辑态的字段（None = 浏览态）
     _pre_edit: tuple[_LockedInput, str] | None = None  # 编辑前值：未保存就切走焦点时回退
-    _baseline: dict[str, Any] = {}  # 上次预填 / 落盘时的 Select / Switch 控件值
+    _baseline: dict[str, Any] = {}  # 上次预填 / 落盘时的 Select 控件值
 
     def compose(self) -> ComposeResult:
         """组装设置表单与底部提示行。
@@ -189,9 +192,9 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
             id=_FIELD_ID.format(name),
         ))
                     for name, cast in _NUMBER_FIELDS.items()]
-        widgets += [Horizontal(Static(_FIELD_LABELS[name], classes="switch-label"),
-                               Switch(value=False, id=_FIELD_ID.format(name)),
-                               classes="switch-row")
+        # 布尔字段同为固定选项下拉（On / Off）
+        widgets += [_labeled_field(name, Select(_BOOL_OPTIONS, allow_blank=False,
+                                                id=_FIELD_ID.format(name)))
                     for name in _BOOL_FIELDS]
         # 窗口结构同 /sessions：主体（1fr，内容多时自身滚动）+ 底部提示行
         # can_focus=False：滚动主体不参与焦点链，Tab / 点击空白不会把焦点从字段移走
@@ -212,14 +215,13 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
         for name in _NUMBER_FIELDS:
             self.query_one(f"#{_FIELD_ID.format(name)}", Input).value = str(getattr(self._config, name))
         for name in _BOOL_FIELDS:
-            self.query_one(f"#{_FIELD_ID.format(name)}", Switch).value = bool(getattr(self._config, name))
+            self.query_one(f"#{_FIELD_ID.format(name)}", Select).value = bool(getattr(self._config, name))
         self._snapshot_baseline()
         self.query_one(f"#{_FIELD_ID.format(_MODEL_FIELDS[0])}", Select).focus()
 
     def _snapshot_baseline(self) -> None:
-        """记录 Select / Switch 当前值：预填（含中间值）与落盘后的 Changed 回显据此跳过。"""
+        """记录 Select 当前值：预填（含中间值）与落盘后的 Changed 回显据此跳过。"""
         self._baseline = {widget.id: widget.value for widget in self.query(Select)}
-        self._baseline.update({widget.id: widget.value for widget in self.query(Switch)})
 
     def _fill_model_selects(self) -> None:
         """模型下拉选项取自 get_model_list；取数失败提示并留空（不影响其他字段）。
@@ -273,7 +275,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
         for name, cast in _NUMBER_FIELDS.items():
             text = self.query_one(f"#{_FIELD_ID.format(name)}", Input).value.strip()
             values[name] = cast(text) if text else AgentConfig.model_fields[name].default
-        values.update({name: self.query_one(f"#{_FIELD_ID.format(name)}", Switch).value
+        values.update({name: self.query_one(f"#{_FIELD_ID.format(name)}", Select).value
                        for name in _BOOL_FIELDS})
         return values
 
@@ -286,7 +288,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
             event: 按键事件。
         """
         if event.key == "space":
-            # 空格在本表单不承担功能：开关只认 Enter（避免"切了不落盘"），
+            # 空格在本表单不承担功能：下拉只认 Enter（避免"选了不落盘"），
             # 也不让它冒泡到 App 的空格绑定（toggle_clarify）
             event.prevent_default()
             event.stop()
@@ -309,17 +311,6 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
         键盘浮层确认与鼠标点选项同一路径；预填 / 落盘回显（当前值未变）跳过。
         """
         if event.select.value != self._baseline.get(event.select.id):
-            self._save()
-
-    def on_switch_changed(self, event: Switch.Changed) -> None:
-        """开关切换即落盘。
-
-        Args:
-            event: 开关变化事件。
-
-        鼠标点击路径；键盘 Enter 在 _handle_enter 已落盘；回显跳过。
-        """
-        if event.switch.value != self._baseline.get(event.switch.id):
             self._save()
 
     def on_click(self, event: events.Click) -> None:
@@ -361,14 +352,11 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
         Args:
             focused: 当前焦点部件。
 
-        开关直接切换 + 保存；其余字段第一次进入编辑态、编辑态中再次按下保存。
+        第一次按下进入编辑态（或展开下拉），编辑态中再次按下保存。
         """
         if focused is None:
             return
-        if isinstance(focused, Switch):
-            focused.toggle()  # 切换后立即落盘；Changed 回显由 _baseline 识别为无变化
-            self._save()
-        elif focused is self._editing:
+        if focused is self._editing:
             self._save()
         else:
             self._activate(focused)
@@ -409,7 +397,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
         Args:
             restore: 是否把未保存输入回退到编辑前值；保存成功传 False。
 
-        锁定所有输入框（开关无编辑态，不需复位）。
+        锁定所有输入框。
         """
         if restore and self._pre_edit is not None:
             widget, old_value = self._pre_edit
