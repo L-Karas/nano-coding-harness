@@ -2,12 +2,13 @@
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 import dotenv
 from httpx import AsyncClient
 
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 _THRESHOLD = 0.8
 _RETRY_STATUS_CODES = {429, 529}
@@ -82,6 +83,9 @@ def register(api):
             "Missing Typesafe AI API KEY: set api_key in extension.json "
             f"or the {_CONFIG['api_key_env']} environment variable")
 
+    _LOGGER.info(
+        f"[Jev Terminal] registered api_url={_CONFIG['api_url']} model={_CONFIG['model']} "
+        f"key_source={'manifest' if _CONFIG.get('api_key') else _CONFIG['api_key_env']}")
     api.on("before_tool", on_before_terminal)
 
 
@@ -132,6 +136,7 @@ async def request_jev(request_body: dict):
         "Authorization": f"Bearer {_api_key()}",
         "Content-Type": "application/json"
     }
+    start = time.monotonic()
     async with AsyncClient(timeout=3) as client:
         for attempt in range(_MAX_RETRIES + 1):
             response = await client.post(
@@ -142,9 +147,16 @@ async def request_jev(request_body: dict):
             if (attempt == _MAX_RETRIES
                     or response.status_code not in _RETRY_STATUS_CODES):
                 break
+            _LOGGER.warning(
+                f"[Jev Terminal] retryable status={response.status_code} "
+                f"attempt={attempt + 1}/{_MAX_RETRIES + 1} "
+                f"backoff={_BACKOFF_SECONDS * 2 ** attempt:g}s")
             await asyncio.sleep(_BACKOFF_SECONDS * 2 ** attempt)
     if response.status_code != 200:
         raise RuntimeError(f"HTTP {response.status_code}: {response.text}")
+    _LOGGER.info(
+        f"[Jev Terminal] request ok status={response.status_code} "
+        f"attempts={attempt + 1} elapsed={time.monotonic() - start:.2f}s")
     return response.json()
 
 
@@ -160,7 +172,9 @@ async def on_before_terminal(ctx):
     try:
         response = await request_jev(request_body)
     except Exception as exc:
-        _LOGGER.error(f"Jev request failed: {str(exc)[:500]}")
+        _LOGGER.error(
+            f"[Jev Terminal] request failed, voting ask: "
+            f"error={preview(f'{type(exc).__name__}: {exc}')} command={preview(command)}")
         ctx.decide("ask", "Using Jev to assess terminal command failed.")
         return
 
@@ -173,12 +187,21 @@ async def on_before_terminal(ctx):
         "deny": "Jev assessed the command as dangerous.",
     }
     if choice not in reasons:
+        _LOGGER.warning(
+            f"[Jev Terminal] invalid response, voting ask: response={preview(response)} "
+            f"command={preview(command)}")
         ctx.decide("ask", f"Jev returned no valid assessment: {response}")
         return
     if choice == "allow" and not _is_confident(confidence):
+        _LOGGER.warning(
+            f"[Jev Terminal] allow downgraded to ask: confidence={confidence!r} "
+            f"threshold={_THRESHOLD} command={preview(command)}")
         ctx.decide(
             "ask", "Jev assessed the command as safe but confidence is "
                    f"insufficient: {confidence} (threshold {_THRESHOLD})"
         )
         return
+    _LOGGER.info(
+        f"[Jev Terminal] decision={choice} confidence={confidence!r} "
+        f"threshold={_THRESHOLD} command={preview(command)}")
     ctx.decide(choice, reasons[choice])

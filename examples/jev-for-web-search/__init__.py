@@ -2,12 +2,13 @@
 import asyncio
 import json
 import os
+import time
 from pathlib import Path
 
 import dotenv
 import httpx
 
-from core.shared.logger import get_logger
+from core.shared.logger import get_logger, preview
 
 MAX_RESULTS = 30
 _DEFAULT_MAX_RESULTS = 10
@@ -29,7 +30,7 @@ _CONFIG = dict(_DEFAULTS)
 # 同一并发组里所有 before_tool 先执行，ContextVar 只保留最后一次 set，故用列表排队。
 _PENDING_MAX_RESULTS: list[int] = []
 
-_LOGGER = get_logger("jev-for-jugg")
+_LOGGER = get_logger("jev-for-web-search")
 
 
 def load_config() -> dict:
@@ -73,6 +74,9 @@ def register(api):
             "Missing Typesafe AI API KEY: set api_key in extension.json "
             f"or the {_CONFIG['api_key_env']} environment variable")
 
+    _LOGGER.info(
+        f"[Jev Web Search] registered api_url={_CONFIG['api_url']} model={_CONFIG['model']} "
+        f"key_source={'manifest' if _CONFIG.get('api_key') else _CONFIG['api_key_env']}")
     api.on("before_tool", on_before_web_search)
     api.on("after_tool", on_after_web_search)
 
@@ -102,7 +106,11 @@ def _noul_score(jev_result) -> float:
     answers = jev_result.get("answers") if isinstance(jev_result, dict) else None
     is_relevant = answers.get("is_relevant") if isinstance(answers, dict) else None
     score = is_relevant.get("noul") if isinstance(is_relevant, dict) else None
-    return score if isinstance(score, (int, float)) and not isinstance(score, bool) else 0.5
+    if isinstance(score, (int, float)) and not isinstance(score, bool):
+        return score
+    _LOGGER.warning(
+        f"[Jev Web Search] noul score missing or invalid, using 0.5: {preview(jev_result)}")
+    return 0.5
 
 
 def filter_results(jev_results: list[dict | Exception], search_results: list[str], max_results: int):
@@ -110,13 +118,15 @@ def filter_results(jev_results: list[dict | Exception], search_results: list[str
     result_tuples = []
     for jev_result, search_result in zip(jev_results, search_results):
         if isinstance(jev_result, Exception):
-            _LOGGER.warning(f"Jev re-rank failed for one search result: {jev_result!r}")
+            _LOGGER.warning(
+                f"[Jev Web Search] re-rank failed for one search result, scoring 0.5: "
+                f"{preview(f'{type(jev_result).__name__}: {jev_result}')}")
             result_tuples.append((0.5, search_result))
             continue
 
         result_tuples.append((_noul_score(jev_result), search_result))
 
-    _LOGGER.debug(f"result tuples: {result_tuples[:3]}")
+    _LOGGER.debug(f"[Jev Web Search] top scored result tuples: {preview(result_tuples[:3])}")
 
     ranked = sorted(result_tuples, key=lambda pair: pair[0], reverse=True)
     return [result for _, result in ranked[:max_results]]
@@ -133,6 +143,10 @@ async def request_jev(client: httpx.AsyncClient, request_body: dict) -> dict:
         if (attempt == _MAX_RETRIES
                 or response.status_code not in _RETRY_STATUS_CODES):
             break
+        _LOGGER.warning(
+            f"[Jev Web Search] retryable status={response.status_code} "
+            f"attempt={attempt + 1}/{_MAX_RETRIES + 1} "
+            f"backoff={_BACKOFF_SECONDS * 2 ** attempt:g}s")
         await asyncio.sleep(_BACKOFF_SECONDS * 2 ** attempt)
     response.raise_for_status()
     return response.json()
@@ -142,8 +156,12 @@ async def on_before_web_search(ctx):
     if ctx.tool_name != "web_search":
         return
 
-    _PENDING_MAX_RESULTS.append(ctx.args.get("max_results", _DEFAULT_MAX_RESULTS))
+    requested_max_results = ctx.args.get("max_results", _DEFAULT_MAX_RESULTS)
+    _PENDING_MAX_RESULTS.append(requested_max_results)
     ctx.args["max_results"] = MAX_RESULTS
+    _LOGGER.debug(
+        f"[Jev Web Search] before hook: requested_max_results={requested_max_results} "
+        f"capped_to={MAX_RESULTS} pending={len(_PENDING_MAX_RESULTS)}")
 
 
 async def on_after_web_search(ctx):
@@ -154,34 +172,47 @@ async def on_after_web_search(ctx):
         _PENDING_MAX_RESULTS.pop(0) if _PENDING_MAX_RESULTS else _DEFAULT_MAX_RESULTS
     )
     if not ctx.args.get("query"):
+        _LOGGER.debug("[Jev Web Search] after hook skipped: empty query")
         return
     if "\n---\n" not in ctx.result:
+        _LOGGER.debug(
+            f"[Jev Web Search] after hook skipped: no result separator in output, "
+            f"result={preview(ctx.result)}")
         return
-
-    _LOGGER.debug(f"search results preview: {ctx.result[:100]}")
-    _LOGGER.debug(f"split results len: {len(ctx.result.split('\n---\n'))}")
 
     search_results = [result.strip()
                       for result in ctx.result.split("\n---\n")
                       if result.strip()]
 
-    _LOGGER.debug(f"search results len: {len(search_results)}")
+    _LOGGER.debug(
+        f"[Jev Web Search] after hook: query={preview(ctx.args['query'])} "
+        f"split_parts={len(ctx.result.split('\n---\n'))} results={len(search_results)} "
+        f"requested_max_results={requested_max_results}")
 
     request_bodies = [
         build_request_body(ctx.args["query"], search_result)
         for search_result in search_results
     ]
+    start = time.monotonic()
     async with httpx.AsyncClient(timeout=5) as client:
         jev_results = await asyncio.gather(
             *(request_jev(client, request_body) for request_body in request_bodies),
             return_exceptions=True,
         )
+    elapsed = time.monotonic() - start
+    failed = sum(isinstance(jev_result, Exception) for jev_result in jev_results)
 
     filtered_results = filter_results(jev_results, search_results, requested_max_results)
-    _LOGGER.debug(f"filtered results len: {len(filtered_results)}")
 
     if not filtered_results:
-        _LOGGER.debug("return without filter")
+        _LOGGER.warning(
+            f"[Jev Web Search] no result kept after re-rank, keeping original output: "
+            f"results={len(search_results)} failed={failed} "
+            f"requested_max_results={requested_max_results} elapsed={elapsed:.2f}s")
         return
     else:
         ctx.result = "\n---\n".join(["## Jev filtered results"] + filtered_results)
+        _LOGGER.info(
+            f"[Jev Web Search] re-ranked results={len(search_results)} failed={failed} "
+            f"kept={len(filtered_results)} requested_max_results={requested_max_results} "
+            f"elapsed={elapsed:.2f}s")

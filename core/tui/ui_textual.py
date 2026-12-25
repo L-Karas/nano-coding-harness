@@ -40,7 +40,8 @@ from core.tui.theme import DEFAULT_SUBTITLE, DEFAULT_TITLE, SECONDARY_TEXT, TERM
 from core.tui.turn import Turn
 from core.tui.widgets import _CommandInput
 
-_LOGGER = get_logger(__name__)
+# 显式名：`python -m core.tui.ui_textual` 时 __name__ 为 "__main__"，用 __name__ 会多写一份 __main__.log
+_LOGGER = get_logger("ui_textual")
 
 
 class _ChatScreen(Screen):

@@ -14,6 +14,7 @@ import shutil
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -118,6 +119,17 @@ def test_choice_becomes_exactly_one_matching_vote(jev, monkeypatch, choice):
                  monkeypatch)
     assert [decision.action for decision in ctx.decisions] == [choice]  # 不能多投一票
     assert ctx.blocked is False  # 扩展只投票，拦截由权限门裁决
+
+
+def test_successful_decision_is_logged_at_info(jev, monkeypatch):
+    """成功裁决必须留下 INFO 记录（此前成功路径无任何日志）。"""
+    logger = MagicMock()
+    monkeypatch.setattr(jev, "_LOGGER", logger)
+    ctx = decide(jev, "ls -la", lambda request: httpx.Response(200, json=jev_answer("allow")),
+                 monkeypatch)
+    assert [decision.action for decision in ctx.decisions] == ["allow"]
+    messages = [call.args[0] for call in logger.info.call_args_list]
+    assert any("decision=allow" in message and "ls -la" in message for message in messages)
 
 
 @pytest.mark.parametrize("confidence,expected", [

@@ -14,6 +14,7 @@ import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import httpx
 import pytest
@@ -23,7 +24,7 @@ EXAMPLES = ROOT / "examples"
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from core.extension.context import BeforeToolContext  # noqa: E402
+from core.extension.context import AfterToolContext, BeforeToolContext  # noqa: E402
 
 # 模拟「换一个提供方」：三个字段全部不同于默认值。
 CUSTOM = {
@@ -205,6 +206,34 @@ def test_web_search_request_uses_configured_provider(search_ext, tmp_path, monke
     assert seen["url"] == CUSTOM["api_url"]
     assert seen["auth"] == "Bearer gw-key"
     assert seen["body"]["model"] == CUSTOM["model"]
+
+
+# ---------- 成功路径的日志记录 ----------
+
+def test_after_web_search_logs_success_summary(search_ext, monkeypatch):
+    """成功重排必须留一条 INFO 摘要（此前只有 DEBUG 中间量，成功路径无记录）。"""
+    monkeypatch.setenv("TYPESAFE_API_KEY", "test-key")
+    assert search_ext._LOGGER.name == "jev-for-web-search_log"  # 与扩展同名，不再写 jev-for-jugg.log
+    logger = MagicMock()
+    monkeypatch.setattr(search_ext, "_LOGGER", logger)
+
+    real_client = httpx.AsyncClient
+    transport = httpx.MockTransport(
+        lambda request: httpx.Response(200, json={"answers": {"is_relevant": {"noul": 0.9}}}))
+    monkeypatch.setattr(
+        search_ext.httpx, "AsyncClient",
+        lambda *args, **kwargs: real_client(*args, transport=transport, **kwargs))
+
+    before = BeforeToolContext(tool_name="web_search", args={"query": "python", "max_results": 2})
+    asyncio.run(search_ext.on_before_web_search(before))
+    after = AfterToolContext(tool_name="web_search", args=before.args,
+                             result="first result\n---\nsecond result\n---\nthird result")
+    asyncio.run(search_ext.on_after_web_search(after))
+
+    assert after.result.startswith("## Jev filtered results")
+    messages = [call.args[0] for call in logger.info.call_args_list]
+    assert any("re-ranked" in message and "kept=2" in message
+               and "requested_max_results=2" in message for message in messages)
 
 
 # ---------- 第三方网关返回非预期 JSON 形状（端点可换后更容易遇到） ----------
