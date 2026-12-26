@@ -27,7 +27,20 @@ from core.shared.logger import rebind_loggers
 _PYTEST_LOG_DIR = Path(tempfile.mkdtemp(prefix="nano-harness-pytest-logs-"))
 config.PATHS.LOG_DIR = _PYTEST_LOG_DIR
 rebind_loggers()
-atexit.register(shutil.rmtree, _PYTEST_LOG_DIR, True)
+
+
+def _cleanup_pytest_log_dir() -> None:
+    """进程退出时删临时日志目录：先关掉 logging 的句柄，Windows 上才删得掉。
+
+    不能直接 `atexit.register(shutil.rmtree, ...)`：atexit 是 LIFO，这里的回调先于
+    `logging.shutdown()` 执行，此时 FileHandler 还开着，rmtree 会被 PermissionError
+    静默吞掉（ignore_errors），临时目录就留了下来。
+    """
+    logging.shutdown()
+    shutil.rmtree(_PYTEST_LOG_DIR, ignore_errors=True)
+
+
+atexit.register(_cleanup_pytest_log_dir)
 
 from core.bootstrap import init_harness  # noqa: E402
 
