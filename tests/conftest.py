@@ -4,8 +4,11 @@
 再加载内置扩展 / 技能 / 模型注册表，使测试环境与运行进程的默认状态一致。
 空规则注册内置扩展：测试不依赖工作目录下的 .permissions.json。
 """
+import atexit
 import io
+import logging
 import os
+import shutil
 import tempfile
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,13 +16,25 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from core.bootstrap import init_harness
+import core.config as config
+from core.shared.daily_log_handler import DailyFileHandler
+from core.shared.logger import rebind_loggers
+
+# 测试日志隔离：必须早于任何 core 模块的导入期 get_logger()。
+# core.config 在导入期就为自己建了 FileHandler（按当时的真实 LOG_DIR 绑定），因此先改
+# PATHS.LOG_DIR，再用 rebind_loggers() 把既有句柄迁到临时目录；之后导入的 core 模块
+# 一律按临时目录首次建句柄。测试进程因此不会在 .nano-harness/log 下留产物（进程退出即删）。
+_PYTEST_LOG_DIR = Path(tempfile.mkdtemp(prefix="nano-harness-pytest-logs-"))
+config.PATHS.LOG_DIR = _PYTEST_LOG_DIR
+rebind_loggers()
+atexit.register(shutil.rmtree, _PYTEST_LOG_DIR, True)
+
+from core.bootstrap import init_harness  # noqa: E402
 
 init_harness()
 
 from core.client.registry import load_model_registry  # noqa: E402
 from core.search_providers import registry as search_registry  # noqa: E402
-import core.config as config  # noqa: E402
 from core.config import AgentConfig  # noqa: E402
 from core.context.session.session import SessionManager  # noqa: E402
 from core.extension import reset_extensions  # noqa: E402
@@ -94,3 +109,23 @@ def noise_png():
         return buf.getvalue()
 
     return make
+
+
+def pytest_collection_finish(session):
+    """日志隔离回归：收集完成后，本进程的日志句柄都落在隔离目录内。
+
+    只看 `core.shared.daily_log_handler` 建的 `DailyFileHandler`：pytest 的 LoggingPlugin
+    会在收集期把 `_FileHandler(devnull)` 临时挂到每个 propagate=False 的 logger 上
+    （`catching_logs`），那是 pytest 自己的临时句柄，不是本项目的日志落点。
+    """
+    stray = []
+    for logger in list(logging.Logger.manager.loggerDict.values()):
+        if not isinstance(logger, logging.Logger):
+            continue
+        for handler in logger.handlers:
+            if not isinstance(handler, DailyFileHandler):
+                continue
+            if Path(handler.baseFilename).is_relative_to(_PYTEST_LOG_DIR):
+                continue
+            stray.append(f"{logger.name} -> {handler.baseFilename}")
+    assert not stray, f"测试进程的日志句柄指向了非隔离目录: {stray}"

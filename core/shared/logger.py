@@ -1,5 +1,13 @@
+"""日志门面：`get_logger()` 取按模块名命名的 logger（按天分目录落盘）、`log_once()`、`preview()`。
+
+按天分目录的句柄与旧目录清理在 `core.shared.daily_log_handler`。
+"""
 import logging
+import threading
 from collections.abc import Mapping
+from pathlib import Path
+
+from core.shared.daily_log_handler import DailyFileHandler, prune_old_day_dirs
 
 # 普通格式器（文件用，无颜色）
 file_formatter = logging.Formatter(
@@ -13,13 +21,22 @@ _ONCE_KEYS: set[str] = set()
 # preview 的脱敏键名片段：dict 里命中这些片段的键，值一律换成 <redacted>
 _SENSITIVE_KEY_PARTS = ("api_key", "apikey", "token", "secret", "password", "authorization", "auth")
 
+# 已由本模块建过 handler 的 logger 名（文件名去扩展名），供 rebind_loggers() 遍历
+_BOUND_NAMES: set[str] = set()
+_BIND_LOCK = threading.Lock()
+
 
 def get_logger(module_name: str = ".log") -> logging.Logger:
-    """按模块名返回 logger；同名调用幂等（不会重复挂 handler、重复写日志）。
+    """按模块名返回 logger；同名调用幂等（不会重复挂 handler、重复写日志），并跟随 `PATHS.LOG_DIR`。
 
     PATHS 在函数体内延迟导入：core.config 是消息状态的唯一入口，而各模块（含
     core.config 自身）都可能在模块顶层拿 logger——把 import 放在这里，
     logger 才不反过来把 config 拖进导入链。
+
+    日志落到当天的日期目录：`PATHS.LOG_DIR / <YYYY-MM-DD> / <name>.log`（跨天由
+    DailyFileHandler 在 emit 时切换）。每次调用校验已挂 handler 的根目录是否等于当前
+    `PATHS.LOG_DIR`：不一致（测试 monkeypatch `LOG_DIR`、`configure_mode()` 换 mode）就
+    释放旧句柄并在新目录重建。建句柄时顺带清理超过保留天数的旧日期目录。
 
     Args:
         module_name: 模块名，取最后一段作为日志文件名；同名模块（不同包下重名）
@@ -32,14 +49,34 @@ def get_logger(module_name: str = ".log") -> logging.Logger:
 
     name = module_name.split(".")[-1]
     logger = logging.getLogger(f"{name}_log")
-    if not logger.handlers:
-        PATHS.LOG_DIR.mkdir(parents=True, exist_ok=True)  # 目录由 bootstrap 创建；防御直接使用本模块的场景
-        file_handler = logging.FileHandler(PATHS.LOG_DIR / f"{name}.log", encoding="utf-8")
+    log_dir = Path(PATHS.LOG_DIR)
+    with _BIND_LOCK:
+        _BOUND_NAMES.add(name)
+        handler = next((h for h in logger.handlers if isinstance(h, DailyFileHandler)), None)
+        if handler is not None and handler.log_dir == log_dir:
+            return logger
+        # 根目录变更：只换掉本模块建的句柄（pytest 等外部临时挂上的 handler 不动）
+        for old in [h for h in logger.handlers if isinstance(h, DailyFileHandler)]:
+            logger.removeHandler(old)
+            old.close()
+        log_dir.mkdir(parents=True, exist_ok=True)  # 目录由 bootstrap 创建；防御直接使用本模块的场景
+        file_handler = DailyFileHandler(name, log_dir)
         file_handler.setFormatter(file_formatter)
         logger.addHandler(file_handler)
         logger.setLevel(logging.DEBUG)
         logger.propagate = False
+        prune_old_day_dirs(log_dir)  # 当天目录已建好：保留的 N 个日期目录包含当天
     return logger
+
+
+def rebind_loggers() -> None:
+    """按当前 `PATHS.LOG_DIR` 重建本模块已创建过的全部 logger 的文件句柄。
+
+    改了 `PATHS.LOG_DIR` 之后调用：模块导入期已 get_logger 的 logger（如 core.config 自身）
+    立即迁到新目录，不必等它的下一个 get_logger 调用才纠正。
+    """
+    for name in sorted(_BOUND_NAMES):
+        get_logger(name)
 
 
 def log_once(logger: logging.Logger, level: int, key: str, message: str) -> None:

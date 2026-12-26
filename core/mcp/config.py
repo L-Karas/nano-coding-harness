@@ -10,7 +10,8 @@ from core.shared.file_io import atomic_write_text
 from core.shared.logger import get_logger
 from . import transport
 
-_LOGGER = get_logger(__name__)
+# 显式命名：`__name__` 的末段是 `config`，会与 core/config.py 共用 config.log
+_LOGGER = get_logger("mcp_config")
 
 
 def read_config() -> dict:

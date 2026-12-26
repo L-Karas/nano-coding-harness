@@ -76,8 +76,8 @@ class TurnRunner:
         wait_started = time.monotonic()
         with self._lock:
             waited = time.monotonic() - wait_started
-            _LOGGER.info(f"[Turn] lock acquired after {waited:.2f}s "
-                         f"(waited={'yes' if waited > 0.05 else 'no'})")
+            if waited > 0.05:  # 仅记录真实等待：auto_loop 空闲轮询（waited=no）每秒一条会刷爆 turn_runtime.log
+                _LOGGER.info(f"[Turn] lock acquired after {waited:.2f}s (waited=yes)")
             if prepare is not None and not prepare():
                 return False
 

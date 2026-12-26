@@ -88,8 +88,8 @@ cp -r examples/extension_example .nano-harness/extensions/extension_example
 **重启进程**后（扩展在启动时加载并注册一次），正常发起一轮对话，即可在模型输入或工具结果中看到示例扩展追加的标记。之后可在 `/extensions` 中用 `Ctrl+E` 即时启用/停用；修改扩展代码或自定义配置仍需重启。也可以直接观察日志：
 
 ```bash
-tail -f .nano-harness/log/loader.log       # 加载 / 注册 / 启停相关日志
-tail -f .nano-harness/log/dispatcher.log   # hook 运行异常日志
+tail -f .nano-harness/log/$(date +%F)/loader.log       # 加载 / 注册 / 启停相关日志
+tail -f .nano-harness/log/$(date +%F)/dispatcher.log   # hook 运行异常日志
 ```
 
 ### 1.4 TUI 查看与启停扩展
@@ -433,8 +433,8 @@ def _mark(ctx, tag):
 
 | 日志文件 | 内容 |
 | --- | --- |
-| `.nano-harness/log/loader.log` | 加载成功（INFO，含扩展名与注册回调数；禁用扩展也会加载） / 清单缺失 / JSON 非法 / 导入失败 / 缺少 `register` / 注册中途抛错 / 启停写回错误，前缀 `[Extension]` |
-| `.nano-harness/log/dispatcher.log` | 每次回调执行成功（DEBUG，含模块名、函数名与事件名） / 回调运行期异常（外部扩展 fail-open、内置权限门 fail-closed，均记 ERROR） |
+| `.nano-harness/log/<YYYY-MM-DD>/loader.log` | 加载成功（INFO，含扩展名与注册回调数；禁用扩展也会加载） / 清单缺失 / JSON 非法 / 导入失败 / 缺少 `register` / 注册中途抛错 / 启停写回错误，前缀 `[Extension]` |
+| `.nano-harness/log/<YYYY-MM-DD>/dispatcher.log` | 每次回调执行成功（DEBUG，含模块名、函数名与事件名） / 回调运行期异常（外部扩展 fail-open、内置权限门 fail-closed，均记 ERROR） |
 
 ### 6.2 常见「扩展没生效」原因
 

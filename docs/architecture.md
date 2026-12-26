@@ -16,7 +16,8 @@
 | `core/shared/` | 跨模块（包）共用的基础模块：只放无业务归属、被多处复用的底层工具；领域类型与服务留在原包 |
 | `core/shared/file_io.py` | 文件落盘：`atomic_write`（临时文件 → 保留权限 → fsync → `os.replace`，失败 / 中断清理临时文件）与换行风格工具（`normalize_newlines` / `match_eol`）；write / edit 共用 |
 | `core/shared/diff.py` | write / edit 的 diff 预览：按 `WORKDIR` / `cwd` 解析路径并在执行前计算变化行（`DIFF_TOOLS` / `preview_write` / `preview_edit`）；agent_step 预览计算与 base_tools 路径解析共用 |
-| `core/shared/logger.py` | 日志：`get_logger()` 按模块名写 `.nano-harness/log/<module>.log` |
+| `core/shared/logger.py` | 日志门面：`get_logger()` 按模块名返回 logger（跟随 `PATHS.LOG_DIR`）、`log_once()`、`preview()` |
+| `core/shared/daily_log_handler.py` | 按天分目录的日志句柄 `DailyFileHandler`（写 `.nano-harness/log/<YYYY-MM-DD>/<module>.log`，跨天在 emit 时切目录，不做 rename）+ 旧日期目录清理（保留最近 10 天） |
 | `core/runtime_state.py` | `RuntimeState` 单例：右栏 todos / 后台任务 / 子代理的运行状态，单锁 + 类型化快照（ADR-0004） |
 | `core/context/prompt.py` + `core/template/` | agent 级提示词（`prompt_template.py`：系统 / 子代理 / 摘要）与消息级模板（`message_template.py`：注入消息包装、续跑/中断提示、工具错误前缀、工具结果落盘/截断包裹、后台通知包裹） |
 | `core/client/registry.py` | 模型注册表：内置 / 自定义 provider 与模型的加载、凭证、持久化与可用模型清单 |

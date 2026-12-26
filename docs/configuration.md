@@ -80,7 +80,7 @@ web search 与网页提取用的 API key，与模型 provider 的 `core/client/`
 | `.nano-harness/.session/<workdir>/` | 按工作目录分目录的会话目录：`session-<ts>.jsonl` 会话文件 + `session_index.jsonl` 索引。`<workdir>` 由工作目录绝对路径格式化而来：路径分隔符与盘符冒号转 `_`、空格转 `-`（如 `E:\AI-Programs\nano-harness` → `E__AI-Programs_nano-harness`）；转义有损（可能碰撞），超长路径受文件名长度限制，详见 [ADR-0011](adr/0011-session-directory-per-workdir.md) |
 | `.nano-harness/.scheduled_tasks.json` | 持久化 cron 任务 |
 | `.nano-harness/.task_outputs/tool_results/` | 超长工具输出落盘文件 |
-| `.nano-harness/log/<module>.log` | 各模块日志 |
+| `.nano-harness/log/<YYYY-MM-DD>/<module>.log` | 各模块日志，按天分目录（跨天自动切到新目录，只保留最近 10 天的日期目录） |
 
 ## `/settings` 参数一览
 

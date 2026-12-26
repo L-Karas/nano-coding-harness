@@ -51,8 +51,8 @@ class Paths:
 
     `PATHS` 是进程级单例、对象身份不变：`configure_mode()` 只换字段值，所以
     `from core.config import PATHS` 在任何导入顺序下都读到当前 mode 的路径——不再需要
-    「先 configure 再 import 其他模块」的纪律。唯一例外是首次 `get_logger()` 已打开的
-    日志句柄，它绑定当时的 `LOG_DIR`（见 ADR-0014）。
+    「先 configure 再 import 其他模块」的纪律。日志句柄同样跟随 `LOG_DIR`：`get_logger()`
+    每次调用校验已挂句柄的根目录是否等于当前 `LOG_DIR`，不一致就重建（见 ADR-0014）。
 
     维护提示：新增路径 = 在这里加一个字段 + 在 `resolve()` 里给值，没有第二份名单要同步
     （测试按 `dataclasses.fields(Paths)` 遍历）。字段只允许 `configure_mode()` 与测试隔离

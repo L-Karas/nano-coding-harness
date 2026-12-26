@@ -21,13 +21,19 @@ accepted
   不同模块里出现不同值（测试只能靠改消费方模块属性来隔离）。ADR-0004 已因同一
   「引用替换」问题否决过模块级全局 + 快照函数的组合。
 - 稳定对象 + 字段晚绑定后，导入顺序纪律可以整段删除；`core/cli.py` 的延迟导入只剩
-  「`--version` / 参数错误不付运行时启动成本」这一条理由。已知边界：日志 `FileHandler`
-  在首次 `get_logger()` 时绑定当时的 `LOG_DIR`，`configure_mode()` 不会重定向——入口仍在
-  任何 core 导入前 configure，所以实际运行不受影响。
+  「`--version` / 参数错误不付运行时启动成本」这一条理由。日志句柄同样跟随 `LOG_DIR`：
+  `get_logger()` 每次调用校验已挂 `DailyFileHandler` 的根目录是否等于当前 `PATHS.LOG_DIR`
+  （日志按天落在 `<LOG_DIR>/<YYYY-MM-DD>/<name>.log`，跨天在 emit 时切目录），不一致就
+  释放旧句柄并重建；改了 `LOG_DIR` 后如需立即迁移既有 logger，调用
+  `core.shared.logger.rebind_loggers()`。此前的边界（句柄绑定首次 `get_logger()` 时的
+  `LOG_DIR`，`configure_mode()` 不重定向）已取消——测试日志隔离需要在进程中途改 `LOG_DIR`
+  后立即生效。
 
 测试隔离：字段可被 `monkeypatch.setattr(config.PATHS, "LOG_DIR", tmp_path)` 改写，
 退出自动还原；同一用例里不要再调 `configure_mode()`（它会整表覆盖）。测试按
 `dataclasses.fields(Paths)` 遍历字段，不必再维护第二份名字清单。
+`tests/conftest.py` 在导入任何 core 模块之前把 `LOG_DIR` 指向临时目录并
+`rebind_loggers()`，`pytest_collection_finish` 断言本进程所有 `DailyFileHandler` 都在该目录下。
 
 ## Considered Options
 
