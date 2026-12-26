@@ -46,6 +46,19 @@
         "context_length": 1000000,
         "max_output": 262144
       },
+      "qwen4-35b-a3b": {
+        "vision": true,
+        "thinking": true,
+        "thinking_level_map": {
+          "minimal": "low",
+          "low": "low",
+          "medium": "high",
+          "high": "high",
+          "max": "xhigh"
+        },
+        "context_length": 1000000,
+        "max_output": 262144
+      },
       "qwen3.8-max": {
         "vision": true,
         "thinking": true,
