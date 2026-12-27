@@ -44,7 +44,7 @@ accepted
 - **工具描述指导**：`save_memory` 的类 docstring（即工具描述）写明只保存跨会话稳定的事实（用户偏好、
   纠正、项目约定、外部资料），不保存任务进度、工作日志、未提交改动说明、commit / code-review 记录等
   可从仓库或会话历史恢复的内容，并提示修订既有条目用 `update_memory`；`scope` 字段描述写明
-  `user` / `feedback` 偏好通常放 `global`。
+  `user` / `feedback` 偏好通常放 `global`；`content` 字段要求首句写出结论（系统提示词只展示前 200 字）。
 
 已有记忆不做自动清理：现存条目中的任务实施记录与版本链由人工用 `delete_memory` 或删除文件清理。
 

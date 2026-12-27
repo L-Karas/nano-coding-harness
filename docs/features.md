@@ -80,7 +80,8 @@ global 记忆——local 记忆目录始终按主 `WORKDIR` 派生（ADR-0015）
 （作用域 + 文件名 + mtime + 大小）判断缓存是否有效，签名未变时不重读 JSON；`MemoryManager` 的全部
 读写都在一把可重入锁内（`save_memory` 声明 `parallel_safe=True`，共享缓存必须同步）。工具描述要求模型
 只沉淀跨会话稳定的事实（用户偏好、纠正、项目约定、外部资料），不保存任务进度、工作日志、未提交改动
-说明、commit / code-review 记录等可从仓库或会话历史恢复的内容。详见 [ADR-0019](adr/0019-memory-lifecycle.md)。
+说明、commit / code-review 记录等可从仓库或会话历史恢复的内容，并写明正文首句直接写结论（记忆表只展示前
+200 字）。详见 [ADR-0019](adr/0019-memory-lifecycle.md)。
 
 ## Cron 调度
 

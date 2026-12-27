@@ -24,8 +24,9 @@ class SaveMemory(BaseTool):
     To revise an existing memory, call `update_memory` with its ID instead of saving a
     near-duplicate."""
     title: str = Field(description="Short name (max 100 chars), e.g. `prefer tabs`.")
-    content: str = Field(description="Full text of the memory (max 2000 chars); self-contained and "
-                                      "concise — no session-specific context.")
+    content: str = Field(description="Full text of the memory (max 2000 chars); lead with the key fact — "
+                                      "only the first 200 characters are shown in the system prompt. "
+                                      "Self-contained and concise, no session-specific context.")
     mem_type: MemoryType = Field(
         description="Kind of memory: `user` for preferences and other facts about the user, "
                     "`feedback` for corrections to your behavior, `project` for conventions or "
