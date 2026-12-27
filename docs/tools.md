@@ -53,7 +53,10 @@
 | `spawn_subagent` | `description`, `goal`, `role`, `working_directory=""`, `model_choice=None` | main | 独立上下文子代理，后台运行，最多 500 轮，结论经后台通知回传；`role` 为右栏 Subagents 条目展示的角色标签（如 reviewer / researcher，替代内部 id），`goal` 为条目展开时展示的简短目标，`working_directory` 指定子代理工作目录（缺省与主代理一致）；`model_choice: {model, thinking_level}` 为本次子代理显式指定模型（两者必须成对，缺省用 settings 的子模型） |
 | `list_models` | 无 | main | 列出已配置 provider 的可用模型（`provider:model`、vision、thinking、档位、context、max_output）与默认模型；供 `spawn_subagent.model_choice` 选型 |
 | `load_skill` | `name` | main | 返回技能正文与 `SKILL.md` 路径（`<skill>` 标签包裹） |
-| `save_memory` | `title`, `content`, `mem_type`, `scope` | main | `mem_type`: user / feedback / project / reference；`scope`: local（默认，仅当前工作目录）/ global（跨工作目录共享） |
+| `save_memory` | `title`, `content`, `mem_type`, `scope="local"` | main | 新建长期记忆；`mem_type`: user / feedback / project / reference；`scope`: local（默认，仅当前工作目录）/ global（跨工作目录共享）；标题与正文非空且 ≤ 100 / 2000 字符，标题（空白折叠、忽略大小写）或正文与既有记忆相同则返回工具错误并提示用 `update_memory` |
+| `update_memory` | `id`, `title=None`, `content=None`, `mem_type=None` | main | 按 id 修改记忆的给定字段（未给的保持原值，`scope` 不可改），刷新 `updated_at`；`id` 仅接受字母 / 数字 / 下划线 / 连字符 |
+| `delete_memory` | `id` | main | 按 id 删除记忆（local / global 两处同名文件一并删除）；`id` 同 `update_memory` 校验 |
+| `load_memory` | `id` | main | 读取单条记忆的完整正文（系统提示词记忆表只注入 200 字符预览）；`id` 同 `update_memory` 校验 |
 | `schedule_cron` | `cron_expression`, `prompt`, `recurring`, `durable` | main | 注册 5 段式 cron，触发时把 prompt 作为用户消息注入会话 |
 | `list_crons` / `cancel_cron` | `job_id` | main | 查看 / 取消任务 |
 

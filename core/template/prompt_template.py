@@ -5,6 +5,7 @@ You help users by reading files, editing files, executing commands, creating new
 {tool_list}
 
 ### Memories:
+Rows ending in `…` are truncated previews; call `load_memory` with the row ID for the full text.
 {memory_list}
 
 ### Available skills:
@@ -22,6 +23,7 @@ You help users by reading files, editing files, creating new files, and more.
 {tool_list}
 
 ### Memories:
+Rows ending in `…` are truncated previews; call `load_memory` with the row ID for the full text.
 {memory_list}
 
 ### Guidelines:

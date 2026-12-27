@@ -69,8 +69,8 @@ def test_build_memories_table_renders_rows(monkeypatch):
     ]
     monkeypatch.setattr(prompt.MEMORY_MANAGER, "load_memories", lambda: memories)
     assert prompt.build_memories_table() == (
-        "|Memory title|Memory content|Memory type|Scope|\n|---|---|---|---|\n"
-        "|语言|用中文回复|user|local|\n|环境|Windows|project|global|"
+        "|ID|Memory title|Memory content|Memory type|Scope|Updated|\n|---|---|---|---|---|---|\n"
+        "|m1|语言|用中文回复|user|local||\n|m2|环境|Windows|project|global||"
     )
 
 
@@ -163,7 +163,7 @@ def test_build_system_prompt_main_includes_all_tables(monkeypatch):
                         )})
     text = prompt.build_system_prompt("main", [_tool("read", "Read a file")])
     assert "|`read`|Read a file|" in text
-    assert "|t|c|user|local|" in text
+    assert "|m1|t|c|user|local||" in text
     assert "|`s`|d|`/skills/s`|" in text
     assert "(none)" not in text
 
@@ -172,7 +172,7 @@ def test_build_system_prompt_sub_agent_defaults_to_none_tables(monkeypatch):
     monkeypatch.setattr(prompt.MEMORY_MANAGER, "load_memories", lambda: [])
     text = prompt.build_system_prompt("sub-agent")
     assert "### Available tools:\n(none)" in text
-    assert "### Memories:\n(none)" in text
+    assert "### Memories:\nRows ending in `…` are truncated previews; call `load_memory` with the row ID for the full text.\n(none)" in text
     assert "{" not in text
 
 
@@ -194,10 +194,10 @@ def test_build_memories_table_escapes_pipes_and_newlines(monkeypatch):
     ])
     table = prompt.build_memories_table()
     assert table == (
-        "|Memory title|Memory content|Memory type|Scope|\n|---|---|---|---|\n"
-        "|a\\|b|line1<br>line2|user|global|"
+        "|ID|Memory title|Memory content|Memory type|Scope|Updated|\n|---|---|---|---|---|---|\n"
+        "|m1|a\\|b|line1<br>line2|user|global||"
     )
-    assert _table_widths(table) == [{6}]
+    assert _table_widths(table) == [{8}]
 
 
 def test_build_skills_table_escapes_pipes_and_newlines(monkeypatch):
@@ -246,5 +246,50 @@ def test_build_system_prompt_tables_keep_uniform_width(monkeypatch):
     })
     text = prompt.build_system_prompt("main", [_tool("read", "r|1\n2")])
 
-    # 工具 2 列、记忆 4 列、技能 3 列；每张表内各行宽度须一致
-    assert _table_widths(text) == [{4}, {6}, {5}]
+    # 工具 2 列、记忆 6 列、技能 3 列；每张表内各行宽度须一致
+    assert _table_widths(text) == [{4}, {8}, {5}]
+
+
+def test_build_memories_table_truncates_content_preview(monkeypatch):
+    monkeypatch.setattr(prompt.MEMORY_MANAGER, "load_memories", lambda: [
+        Memory(
+            id="m1",
+            title="长记忆",
+            content="第一行\n" + "x" * 500,
+            mem_type="project",
+            scope="local",
+            updated_at="2026-12-27 10:00:00",
+        ),
+    ])
+    table = prompt.build_memories_table()
+    row = table.splitlines()[-1]
+    assert row.endswith("|2026-12-27 10:00:00|")
+    preview_cell = row.split("|")[3]
+    assert preview_cell.endswith("…")
+    assert len(preview_cell.replace("<br>", "\n")) == prompt.MEMORY_TABLE_PREVIEW_CHARS
+
+
+def test_build_memories_table_sub_agent_filters_local_outside_main_workdir(monkeypatch, tmp_path):
+    monkeypatch.setattr(prompt.MEMORY_MANAGER, "load_memories", lambda: [
+        Memory(id="g1", title="全局", content="g", mem_type="user", scope="global"),
+        Memory(id="l1", title="本地", content="l", mem_type="project", scope="local"),
+    ])
+    elsewhere = prompt.build_memories_table("sub-agent", work_directory=tmp_path)
+    assert "g1" in elsewhere
+    assert "l1" not in elsewhere
+    # 工作目录与 WORKDIR 相同（缺省）时子代理与主代理看到同一张表
+    assert "l1" in prompt.build_memories_table("sub-agent")
+    assert "l1" in prompt.build_memories_table("sub-agent", work_directory=prompt.WORKDIR)
+    # main 不受 work_directory 过滤影响（表头 + 分隔行 + 两条记忆 = 4 行）
+    assert prompt.build_memories_table("main", work_directory=tmp_path).count("\n") == 3
+
+
+def test_build_system_prompt_sub_agent_filters_local_memories(monkeypatch, tmp_path):
+    monkeypatch.setattr(prompt.MEMORY_MANAGER, "load_memories", lambda: [
+        Memory(id="g1", title="全局", content="g", mem_type="user", scope="global"),
+        Memory(id="l1", title="本地", content="l", mem_type="project", scope="local"),
+    ])
+    monkeypatch.setattr(prompt, "load_skills", lambda: {})
+    text = prompt.build_system_prompt("sub-agent", work_directory=tmp_path)
+    assert "|g1|全局|g|user|global||" in text
+    assert "l1" not in text

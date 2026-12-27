@@ -41,7 +41,7 @@
 | `core/recovery/error_rules.py` + `error_rules.json` | 外部错误规则表：`provider -> {错误信息 pattern(正则) -> 错误类型}` 的加载、校验与匹配（取首个命中的规则）；配置错误仅记录日志 |
 | `core/mcp/` | MCP Server 连接与工具合并（独立后台事件循环），按职责分文件：`config.py` 配置读写与三个写入口 / `transport.py` 配置 ⇄ SDK 传输参数与 stdio stderr 落盘 / `naming.py` `mcp__<server>__<tool>` 命名 / `result_mapping.py` content → `ToolResult` / `client_manager.py` 每 server 一个常驻 task 的连接管理与工具表 / `runtime.py` 常驻 loop 与单例 manager；配置里的 `enabled=false` 控制运行时启停 |
 | `core/skill/skills.py` | 扫描 global（`~/.agents/skills`）/ user（`.nano-harness/skills`）/ project（`.agents/skills`）三来源的 `SKILL.md`，同名 project > user > global；`.nano-harness/.skills.json` 控制模型可见性 |
-| `core/context/memory/memory.py` | 长期记忆的增删查，注入系统提示词 |
+| `core/context/memory/memory.py` | 长期记忆的增删改查（`save_memory` / `update_memory` / `delete_memory` / `load_memory` 的实现，写入校验与时间戳、文件签名缓存、注入系统提示词，ADR-0019） |
 | `core/sub_agent.py` | 子代理：独立提示词与工具池，最多 500 轮，只回传最终文本 |
 | `core/tui/` | Textual 界面：App 装配、卡片/流式渲染、指令与弹窗、左栏分区与右栏面板（详见 [`tui.md`](tui.md)）；`commands.py` 的 `_dispatch_query` 分派 `/` 指令（含 `/export` → `core.export.export_session`） |
 | `smoke/` | TUI 无头冒烟自检（`python -m core.tui.ui_textual --smoke`）与离线演示 agent；不随 `core/` 发布 |

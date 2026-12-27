@@ -53,11 +53,34 @@ description: 一句话说明这个技能做什么
 
 ## Memory
 
-`save_memory` 按 `scope` 把记忆写为 `.nano-harness/.memory/` 下两类文件之一：
-`local`（默认，仅当前工作目录）写入 `.nano-harness/.memory/<格式化工作目录>/memory-<id>.json`，
-`global`（跨工作目录共享）写入 `.nano-harness/.memory/global-memories/memory-<id>.json`。
-工作目录名与会话目录同一规则。`scope` 由所在目录决定、不写进文件；标题、内容、类型与作用域会在
-每轮构建系统提示词时注入 Memories 段（global 在前），因此适合沉淀用户偏好与项目约定。
+长期记忆是 `.nano-harness/.memory/` 下的 JSON 文件，由四个 main-only 工具维护：
+
+| 工具 | 作用 |
+| --- | --- |
+| `save_memory(title, content, mem_type, scope="local")` | 新建记忆；空串、标题 > 100 字符、正文 > 2000 字符、或标题（空白折叠、忽略大小写）/ 正文（去首尾空白）与既有记忆相同 → 工具错误（提示改用 `update_memory`） |
+| `update_memory(id, title?, content?, mem_type?)` | 按 id 修改给定字段（未给的保持原值，`scope` 不可改），刷新 `updated_at` |
+| `delete_memory(id)` | 按 id 删除记忆（local / global 两处同名文件一并删除） |
+| `load_memory(id)` | 读取单条记忆的完整正文（系统提示词中的记忆表只含截断预览） |
+
+`scope` 决定存储目录、不写进文件：`local`（默认，仅当前工作目录）写入
+`.nano-harness/.memory/<格式化工作目录>/memory-<id>.json`，`global`（跨工作目录共享）写入
+`.nano-harness/.memory/global-memories/memory-<id>.json`；工作目录名与会话目录同一规则。
+每条记忆落盘 `id / title / content / mem_type / created_at / updated_at`（旧文件缺时间戳时按空串读取），
+写盘经同目录临时文件 + `os.replace` 原子替换。
+
+每轮构建系统提示词时注入 Memories 表（列：`ID | Memory title | Memory content | Memory type | Scope | Updated`）。
+行序为 global 在前、同作用域内按 id 排序（顺序稳定，利于提示词前缀缓存）；正文只注入前
+`MEMORY_TABLE_PREVIEW_CHARS = 200` 个原文字符（超长截断并以 `…` 收尾，转义 `<br>` 后略长），
+Memories 段自带一行说明「行尾 `…` 为截断预览，完整正文用 `load_memory` 按 id 读取」。
+子代理的工作目录与主代理 `WORKDIR` 相同时与主代理注入同一张表（global + local），工作目录不同时只注入
+global 记忆——local 记忆目录始终按主 `WORKDIR` 派生（ADR-0015），别的目录的子代理用不上。
+`load_memory` / `update_memory` / `delete_memory` 的 `id` 只接受字母、数字、下划线、连字符
+（`_MEMORY_ID_RE`），含路径分隔符等字符的 id 直接返回工具错误，防止相对路径逃出记忆目录。
+`load_memories()` 以两个记忆目录的文件签名
+（作用域 + 文件名 + mtime + 大小）判断缓存是否有效，签名未变时不重读 JSON；`MemoryManager` 的全部
+读写都在一把可重入锁内（`save_memory` 声明 `parallel_safe=True`，共享缓存必须同步）。工具描述要求模型
+只沉淀跨会话稳定的事实（用户偏好、纠正、项目约定、外部资料），不保存任务进度、工作日志、未提交改动
+说明、commit / code-review 记录等可从仓库或会话历史恢复的内容。详见 [ADR-0019](adr/0019-memory-lifecycle.md)。
 
 ## Cron 调度
 

@@ -33,3 +33,6 @@ def test_assemble_filters_agent_type_and_exclude(monkeypatch):
     assert "web_search" in names
     assert "terminal" not in names
     assert "save_memory" not in names     # main-only
+    assert "update_memory" not in names
+    assert "delete_memory" not in names
+    assert "load_memory" not in names
