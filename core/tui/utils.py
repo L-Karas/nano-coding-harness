@@ -17,6 +17,7 @@ _SLASH_COMMAND_META: tuple[tuple[str, tuple[str, ...], str], ...] = (
     ("/sessions", (), "Open the session picker"),
     ("/compact", (), "Compact the conversation history"),
     ("/fork", (), "Fork session from a user message"),
+    ("/export", (), "Export session as a self-contained HTML file"),
     ("/skills", (), "List available skills"),
     ("/extensions", (), "List loaded and disabled extensions"),
     ("/mcp", (), "List configured MCP servers"),

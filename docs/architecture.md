@@ -8,7 +8,7 @@
 | `core/cli.py` | CLI 入口：解析 `-dev/-prod/--version` → `configure_mode()` → `start_agent_runtime()` 接真实 agent 回合，交给 Textual UI（ADR-0013） |
 | `core/agent_loop.py` | Agent 主循环 `AgentRuntime`：外层骨架（cron / 后台注入、预算、会话落盘、长度恢复）、`/compact`；线程契约（loop / 锁 / 中断）委托 `TurnRunner` |
 | `core/turn_runtime.py` | `TurnRunner`：私有事件循环 + 串行锁 + 当前回合的 ctx/task；`run_turn` / `run_compact` / `interrupt`（ADR-0007） |
-| `core/agent_step.py` | Agent step：一次模型调用 + 工具派发（ADR-0003 / 0008），main / sub-agent 共享；差异经 `StepPolicy` / `StepRenderer` 显式化 |
+| `core/agent_step.py` | Agent step：一次模型调用 + 工具派发（ADR-0003 / 0008），main / sub-agent 共享；差异经 `StepPolicy` / `StepRenderer` 显式化；`StepPolicy.record_request_context` 开启时模型调用前写请求上下文记录（ADR-0018） |
 | `core/config.py` | `PATHS` 路径快照（按 mode 派生，字段原地切换，ADR-0014）与 `AgentConfig` 运行参数（`/settings` 编辑） |
 | `core/bootstrap.py` | 启动初始化（composition root）：`.nano-harness` 目录树/文件、内置扩展、技能、模型注册表、cron 线程；`bootstrap()` 幂等且线程安全 |
 | `core/interaction.py` | 域层 → UI 端口（permission / clarify + 渲染事件）：TUI 适配器导入时注册，headless 默认拒绝 / 取消 / no-op（ADR-0005） |
@@ -23,8 +23,10 @@
 | `core/client/registry.py` | 模型注册表：内置 / 自定义 provider 与模型的加载、凭证、持久化与可用模型清单 |
 | `core/client/model_choice.py` | 子代理显式模型选择 `ModelChoice` 与注册表校验 |
 | `core/client/model_client.py` | `ModelClient`、进程内共享 client 与显式模型 client 缓存；provider/模型/思考档位 |
-| `core/context/session/session.py` | `SessionManager`：消息状态的唯一 owner；`Message` 货币、JSON 只在文件边界、只读 `current_session` + `reset()`（ADR-0006） |
+| `core/context/session/session.py` | `SessionManager`：消息状态的唯一 owner；`Message` 货币、JSON 只在文件边界、只读 `current_session` + `reset()`（ADR-0006）；请求上下文记录（会话文件首行 `{"type": "request_context", ...}`：`RequestContext`，`save_request_context`，内容未变不重写，fork 不继承，ADR-0018） |
 | `core/context/message.py` | `Message` 会话消息类型（`content` 可为 `str` 或 OpenAI content 数组）与 `to_llm_messages` 请求视图（`vision=False` 时整条图片消息替换为文本占位） |
+| `core/context/request_context.py` | `RequestContext` 请求上下文记录类型（system prompt / 工具 schema / 模型与调用参数）与会话文件记录行的序列化 `to_record` / `from_record`（ADR-0018） |
+| `core/export/` | 会话导出（`/export`）：`exporter.py` 数据组装 + 页面拼装（头部统计 / System Prompt / 工具定义 / 消息流 / 侧边栏大纲 / 搜索过滤，工具调用与结果合并成一张卡、diff 三色、长输出折叠、注入消息标记并折叠；System Prompt 与工具定义取自 `session.request_context`，无记录时重建并标注）、`markdown.py` 轻量 Markdown 渲染、`assets.py` 内联 CSS/JS、`writer.py` 导出文件命名与写盘（`.nano-harness/exports/`，ADR-0018） |
 | `core/tools/` | 工具基类（schema 字段 + `run`/`arun`）、注册表与 `ToolPool`（`tool_pool.py`）；`base_tools/`（基础工具）、`extra_tools/`（扩展工具）、`web_search/`（含 `ToolResult` / `ToolContext`） |
 | `core/tools/ripgrep.py` | rg 子进程封装：可用性探测、UTF-8 有损解码、取消清理；glob / grep 共用 |
 | `core/tools/file_walk.py` | rg 语义的候选文件枚举（隐藏 / `.gitignore` / 符号链接）；glob / grep 共用 |
@@ -41,7 +43,7 @@
 | `core/skill/skills.py` | 扫描 global（`~/.agents/skills`）/ user（`.nano-harness/skills`）/ project（`.agents/skills`）三来源的 `SKILL.md`，同名 project > user > global；`.nano-harness/.skills.json` 控制模型可见性 |
 | `core/context/memory/memory.py` | 长期记忆的增删查，注入系统提示词 |
 | `core/sub_agent.py` | 子代理：独立提示词与工具池，最多 500 轮，只回传最终文本 |
-| `core/tui/` | Textual 界面：App 装配、卡片/流式渲染、指令与弹窗、左栏分区与右栏面板（详见 [`tui.md`](tui.md)） |
+| `core/tui/` | Textual 界面：App 装配、卡片/流式渲染、指令与弹窗、左栏分区与右栏面板（详见 [`tui.md`](tui.md)）；`commands.py` 的 `_dispatch_query` 分派 `/` 指令（含 `/export` → `core.export.export_session`） |
 | `smoke/` | TUI 无头冒烟自检（`python -m core.tui.ui_textual --smoke`）与离线演示 agent；不随 `core/` 发布 |
 | `docs/` | 项目文档（见 [README 文档索引](../README.md#文档索引)） |
 | `examples/tutorials/` | s01–s18 教学脚本（agent loop 演进示例；其中 s12 / s15–s18 的队友 / 任务板 / worktree 为独立原型，未进入 `core/`） |

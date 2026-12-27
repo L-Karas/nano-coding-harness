@@ -28,6 +28,8 @@ class StubModelClient:
     """模型客户端替身：记录 create 请求，可控制视觉 / 输出钳制 / compact 预算。"""
 
     current_provider = "test"
+    current_model = ""
+    current_thinking_level = ""
 
     def __init__(
         self,

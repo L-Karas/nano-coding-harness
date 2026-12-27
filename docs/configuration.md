@@ -77,7 +77,8 @@ web search 与网页提取用的 API key，与模型 provider 的 `core/client/`
 | `~/.agents/skills/<name>/SKILL.md` / `.nano-harness/skills/<name>/SKILL.md` / `.agents/skills/<name>/SKILL.md` | 技能清单三来源（global / user / project，同名 project > user > global；YAML frontmatter + 正文） |
 | `.nano-harness/.memory/<workdir>/*.json` | 当前工作目录的长期记忆（`scope=local`，默认）；`<workdir>` 命名规则同会话目录，详见 [ADR-0015](adr/0015-memory-scope-per-workdir.md) |
 | `.nano-harness/.memory/global-memories/*.json` | 跨工作目录共享的长期记忆（`scope=global`） |
-| `.nano-harness/.session/<workdir>/` | 按工作目录分目录的会话目录：`session-<ts>.jsonl` 会话文件 + `session_index.jsonl` 索引。`<workdir>` 由工作目录绝对路径格式化而来：路径分隔符与盘符冒号转 `_`、空格转 `-`（如 `E:\AI-Programs\nano-harness` → `E__AI-Programs_nano-harness`）；转义有损（可能碰撞），超长路径受文件名长度限制，详见 [ADR-0011](adr/0011-session-directory-per-workdir.md) |
+| `.nano-harness/.session/<workdir>/` | 按工作目录分目录的会话目录：`session-<ts>.jsonl` 会话文件（每行一条记录：消息行带 `role`；首行可有一条 `{"type": "request_context", ...}` 记录，保存最近一次模型请求的 system prompt、工具 schema、provider / model / 思考档位 / max_tokens，内容未变不重写，`/export` 读取，fork 不继承，见 [ADR-0018](adr/0018-request-context.md)）+ `session_index.jsonl` 索引。`<workdir>` 由工作目录绝对路径格式化而来：路径分隔符与盘符冒号转 `_`、空格转 `-`（如 `E:\AI-Programs\nano-harness` → `E__AI-Programs_nano-harness`）；转义有损（可能碰撞），超长路径受文件名长度限制，详见 [ADR-0011](adr/0011-session-directory-per-workdir.md) |
+| `.nano-harness/exports/` | `/export` 的导出产物：`session-export-<YYYY-MM-DD_HH-MM-SS>-<会话短 id>.html`（同名追加 `-2` / `-3` …，不覆盖既有文件）；自包含单文件 HTML，无外部资源 |
 | `.nano-harness/.scheduled_tasks.json` | 持久化 cron 任务 |
 | `.nano-harness/.task_outputs/tool_results/` | 超长工具输出落盘文件 |
 | `.nano-harness/log/<YYYY-MM-DD>/<module>.log` | 各模块日志，按天分目录（跨天自动切到新目录，只保留最近 10 天的日期目录） |

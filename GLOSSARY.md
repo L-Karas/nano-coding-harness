@@ -65,6 +65,12 @@ _Avoid_: 图片对象、base64 字符串
 一串 Message 及其标题 / 时间戳；SessionManager 持有当前会话并负责 map / 指针 / 文件三者一致。
 _Avoid_: 会话文件、session_map
 
+**Request context**:
+最近一次模型请求的上下文记录（`RequestContext`）：system prompt、工具 schema、provider / model /
+思考档位 / max_tokens 与捕获时间；作为会话文件首行记录保存，供 `/export` 展示模型实际收到的内容，
+无记录时导出侧重建并标注。
+_Avoid_: 请求快照、system prompt 副本、请求记录文件
+
 **Compact trigger threshold**:
 按当前模型上下文窗口解析出的压缩触发阈值；优先级与兜底规则见 `docs/context-compaction.md`。
 _Avoid_: 固定压缩阈值、按 max_output 计算阈值

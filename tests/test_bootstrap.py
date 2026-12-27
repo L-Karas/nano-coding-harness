@@ -43,6 +43,10 @@ def test_extension_dir_is_bootstrapped():
     assert config.PATHS.EXTENSION_DIR in bootstrap_mod._config_dirs()
 
 
+def test_export_dir_is_bootstrapped():
+    assert config.PATHS.EXPORT_DIR in bootstrap_mod._config_dirs()
+
+
 def test_permission_file_is_bootstrapped():
     assert config.PATHS.PERMISSION_FILE in bootstrap_mod._json_files()
 

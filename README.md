@@ -187,6 +187,7 @@ uv run python -m core.tui.ui_textual --smoke  # TUI 无头冒烟自检（渲染/
 | `/sessions` | 会话选择 |
 | `/compact` | 压缩当前上下文（可被 Esc 中断） |
 | `/fork` | 列出当前会话的用户消息，选中后从该消息前分叉出新会话并重放历史，消息原文填回输入栏供修改 |
+| `/export` | 把当前会话导出为自包含单文件 HTML（`.nano-harness/exports/session-export-<时间>-<会话短 id>.html`，离线可开）：含 System Prompt / 工具定义（取自会话内保存的请求上下文记录，无记录时按导出时状态重建并标注）、消息流、token 汇总、大纲 / 搜索 / 过滤；导出后 toast 显示导出文件路径 |
 | `/skills` | 技能列表：Enter/点击把技能作为一轮对话发出；Tab 把调用信息填入输入栏；`Ctrl+E` 启用/禁用选中技能 |
 | `/extensions` | 扩展列表（含未启用项与可选 `description`）；`[user]` / `[builtin]` 标注来源，禁用 / 加载失败项在来源前显示 `(disabled)` / `(error)`；`Ctrl+E` 启用/禁用 |
 | `/mcp` | MCP server 名列表：Enter 查看该 server 的工具列表（失败/禁用项不可查看）；`Ctrl+E` 启用/禁用；`Insert` 弹出 JSON 配置窗、`Ctrl+S` 落盘；`Delete` 删除 server |

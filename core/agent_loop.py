@@ -35,6 +35,7 @@ MAIN_STEP_POLICY = StepPolicy(
     background=True,
     diff_preview=True,
     defer_tools_on_length=True,
+    record_request_context=True,
 )
 
 

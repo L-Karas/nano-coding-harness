@@ -70,6 +70,7 @@ class Paths:
     MCP_DIR: Path
     SESSION_ROOT_DIR: Path
     SESSION_DIR: Path
+    EXPORT_DIR: Path
     HARNESS_SETTING_FILE: Path
     SKILL_STATE_FILE: Path
     PROVIDER_AUTH_FILE: Path
@@ -111,6 +112,7 @@ class Paths:
             MCP_DIR=mcp_dir,
             SESSION_ROOT_DIR=session_root,
             SESSION_DIR=session_dir,
+            EXPORT_DIR=root / "exports",
             HARNESS_SETTING_FILE=root / ".settings.json",
             SKILL_STATE_FILE=root / ".skills.json",
             PROVIDER_AUTH_FILE=root / ".auth.json",

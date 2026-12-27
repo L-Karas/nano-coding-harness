@@ -1,7 +1,8 @@
 """Agent step：一次模型调用及其触发的工具派发（main / sub-agent 共享）。
 
-step 不改调用方的 messages，不碰 session / cron / 阶段标记 / 协议门控；返回 StepOutcome 由外层决定
-append、落盘与重试。差异经 StepPolicy 与 StepRenderer 显式化（见 docs/adr/0003-agent-step.md）。
+step 不改调用方的 messages，不碰 cron / 阶段标记 / 协议门控；返回 StepOutcome 由外层决定
+append、落盘与重试。唯一例外：``StepPolicy.record_request_context`` 开启时，模型调用前把请求上下文
+写入当前会话的记录行（ADR-0018）。差异经 StepPolicy 与 StepRenderer 显式化（见 docs/adr/0003-agent-step.md）。
 """
 import asyncio
 import json
@@ -16,6 +17,8 @@ from openai.types.chat import ChatCompletionMessageToolCall
 from core.background_task import is_slow_operation, should_run_background, start_background_task
 from core.client import ModelClient, model_supports_vision
 from core.context import to_llm_messages
+from core.context.request_context import RequestContext
+from core.context.session import SESSION_MANAGER
 from core.context.tool_output import bound_tool_output
 from core.extension import (
     AfterLLMContext,
@@ -80,18 +83,50 @@ def _call_name(tool_call: dict) -> str:
     return (tool_call.get("function") or {}).get("name", "")
 
 
+def _record_request_context(messages: list[dict], tools: list[dict] | None, max_tokens: int,
+                            client: ModelClient) -> None:
+    """把本次模型请求的上下文写入当前会话的请求上下文记录（ADR-0018，/export 使用）。
+
+    调用点在 ``before_llm`` 扩展之后、调用模型之前：system 提示取扩展改写后的 ``messages[0]``，
+    max_tokens 取钳制后实际发送的值。写入失败只记日志，不影响模型调用。
+
+    Args:
+        messages: 请求视图消息（``before_llm`` 之后的 messages，首条为 system）。
+        tools: 请求携带的工具 schema 列表。
+        max_tokens: 本次实际发送的 max_tokens（已按模型输出上限钳制）。
+        client: 模型客户端（提供 provider / model / 思考档位）。
+    """
+    first = messages[0] if messages else {}
+    system_prompt = first.get("content") if first.get("role") == "system" else ""
+    context = RequestContext(
+        system_prompt=system_prompt if isinstance(system_prompt, str) else str(system_prompt or ""),
+        tools=list(tools or []),
+        provider=client.current_provider or "",
+        model=client.current_model or "",
+        thinking_level=client.current_thinking_level or "",
+        max_tokens=max_tokens,
+    )
+    try:
+        SESSION_MANAGER.save_request_context(context)
+    except Exception:  # 记录失败只记日志：不得影响模型调用
+        _LOGGER.exception("[Request Context] saving request context failed")
+
+
 @dataclass(frozen=True)
 class StepPolicy:
-    """step 的行为差异：扩展四节点 / 后台路由 / diff 预览。
+    """step 的行为差异：扩展四节点 / 后台路由 / diff 预览 / 请求上下文记录。
 
     use_extensions=False 只跳过外部回调（所有事件），内置观察者与权限门照常。
     defer_tools_on_length：finish_reason == "length" 时先不执行工具，把恢复决定留给外层（主循环的
     扩窗与续写重试必须在工具执行前发生）。
+    record_request_context：模型调用前把本次请求的上下文写入当前会话的请求上下文记录（ADR-0018）；
+    主循环开启，子代理保持默认关闭（子代理与主代理共用 SESSION_MANAGER，写记录会覆盖主会话）。
     """
     use_extensions: bool = True
     background: bool = False
     diff_preview: bool = False
     defer_tools_on_length: bool = False
+    record_request_context: bool = False
 
 
 @dataclass(frozen=True)
@@ -130,6 +165,9 @@ async def run_agent_step(
 ) -> StepOutcome:
     """一次模型调用（扩展 → 重试请求 → 流式解析 → 扩展）与其工具派发（扩展（含权限门）→ 执行 → 扩展）。
 
+    ``policy.record_request_context`` 为 True 时（主循环的 ``MAIN_STEP_POLICY``），在 ``before_llm`` 之后、
+    调用模型之前把本次请求的上下文写入当前会话的请求上下文记录（ADR-0018）；子代理默认不落记录。
+
     Args:
         history: 不含 system 的消息历史。
         system_prompt: 本次调用的 system 提示。
@@ -161,6 +199,10 @@ async def run_agent_step(
             abort_reason=llm_ctx.abort_reason,
         )
 
+    clamped_max_tokens = client.clamp_max_tokens(llm_ctx.max_tokens)
+    if policy.record_request_context:  # 请求上下文记录：before_llm 之后、调用模型之前（含扩展改写）
+        _record_request_context(llm_ctx.messages, llm_ctx.tools, clamped_max_tokens, client)
+
     started = time.monotonic()
     with renderer.working_status():
         try:
@@ -168,7 +210,7 @@ async def run_agent_step(
                 lambda: client.get_model_client()(
                     messages=llm_ctx.messages,
                     tools=llm_ctx.tools,
-                    max_tokens=client.clamp_max_tokens(llm_ctx.max_tokens),
+                    max_tokens=clamped_max_tokens,
                     stream=True,
                 ),
                 provider=client.current_provider,

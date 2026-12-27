@@ -193,6 +193,7 @@ kitty keyboard protocol; terminals without it treat both keys as `Enter` and sen
 | `/sessions` | Session picker |
 | `/compact` | Compact the current context (can be interrupted with Esc) |
 | `/fork` | List the current session's user messages; selecting one forks a new session just before that message and replays the history, with the original message text filled back into the input bar for editing |
+| `/export` | Export the current session as a self-contained single-file HTML (`.nano-harness/exports/session-export-<ts>-<short-id>.html`, works offline): system prompt / tool definitions (from the request context record saved in the session, or rebuilt at export time and labelled when no record exists), messages, token summary, outline / search / filters; a toast shows the exported file path |
 | `/skills` | Skill list: Enter/click sends the skill as a turn; Tab fills the invocation into the input bar; `Ctrl+E` enables/disables the selected skill |
 | `/extensions` | Extension list including disabled entries and an optional `description`; `[user]` / `[builtin]` mark the source, while disabled entries and entries that failed to load show `(disabled)` / `(error)` before the source; `Ctrl+E` enables/disables the selection |
 | `/mcp` | List of MCP server names: Enter shows that server's tool list (failed or disabled servers cannot be viewed); `Ctrl+E` enables/disables the selected server; `Insert` opens the JSON config window and `Ctrl+S` persists it; `Delete` deletes the server |

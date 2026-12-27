@@ -35,6 +35,9 @@ from core.tui.screens import (
 
 _LOGGER = get_logger(__name__)
 
+_EXPORT_TITLE = "📤 Export"
+_EXPORT_ERROR_TITLE = "⚠️ Export"
+
 
 class _CommandFlow:
     """ChatApp 的 / 指令、会话历史与用户消息分派 mixin（无自有状态）。
@@ -44,7 +47,8 @@ class _CommandFlow:
     """
 
     _OPENERS = {  # / 指令 → 打开方法名（方法见下）
-        "/sessions": "_open_sessions", "/fork": "_open_fork", "/skills": "_open_skills",
+        "/sessions": "_open_sessions", "/fork": "_open_fork", "/export": "_export_session",
+        "/skills": "_open_skills",
         "/extensions": "_open_extensions",
         "/mcp": "_open_mcp", "/provider": "_open_providers", "/model": "_open_models",
         "/effort": "_open_effort", "/login": "_open_login", "/logout": "_open_login",
@@ -124,6 +128,39 @@ class _CommandFlow:
         prompt.text = content
         prompt.cursor_location = prompt.document.end  # text setter 把光标归位开头，置于末尾
         prompt.focus()
+
+    def _export_session(self) -> None:
+        """/export：把当前会话导出为自包含单文件 HTML（``PATHS.EXPORT_DIR``），toast 显示导出文件路径。
+
+        不修改会话内容；回合进行中拒绝（与会话类指令一致）。无当前会话 / 空会话只提示；
+        加载失败与写盘失败按 error 级 toast 提示。
+        """
+        if self.turn.busy:  # 导出的是当前会话落盘记录，与进行中的回合互斥
+            self._reject_busy()
+            return
+        if self._manager is None:
+            self._notify("SessionManager not connected — /export unavailable", title=_EXPORT_TITLE)
+            return
+        if not self._manager.current_session:
+            self._notify("No current session — nothing to export", title=_EXPORT_TITLE)
+            return
+        session = self._manager.load_session()
+        if session is None:
+            self._notify("Failed to load current session — /export aborted",
+                         title=_EXPORT_ERROR_TITLE, severity="error")
+            return
+        if not session.messages:
+            self._notify("Current session is empty — nothing to export", title=_EXPORT_TITLE)
+            return
+        from core.export import export_session  # 函数级导入：启动期不加载导出渲染模块
+
+        try:
+            path = export_session(session)
+        except Exception as exc:
+            _LOGGER.exception("[Command] /export failed")
+            self._notify(f"Export failed: {exc}", title=_EXPORT_ERROR_TITLE, severity="error")
+            return
+        self._notify(f"Session exported to {path}", title=_EXPORT_TITLE)
 
     def _open_skills(self) -> None:
         """/skills：core.skill 扫描到的技能列表。"""

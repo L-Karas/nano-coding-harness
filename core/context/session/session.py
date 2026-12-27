@@ -8,15 +8,20 @@ session_index.jsonl 每行一个会话元数据：
 
 SessionManager 是消息状态的唯一 owner：load/update/add 以 Message 为货币，JSON 只出现在
 _read/_write 文件边界；current_session 只读，reset() 是唯一的「清空当前会话」入口（ADR-0006）。
+
+请求上下文记录（ADR-0018）：会话文件首行可有一条 ``{"type": "request_context", ...}`` 记录，保存
+最近一次模型请求的 system prompt / 工具 schema / 模型参数（``save_request_context``），供 ``/export``
+展示「模型实际收到的内容」；内容未变化时不重写文件。加载时没有 ``role`` 键的记录行不进 messages。
 """
 import json
 import uuid
-from dataclasses import dataclass, field, asdict
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
 from core.config import PATHS
 from core.context.message import Message, as_message, content_text, is_synthetic_content
+from core.context.request_context import REQUEST_CONTEXT_RECORD_TYPE, RequestContext
 from core.context.token import estimate_size
 from core.shared.logger import get_logger
 
@@ -76,6 +81,7 @@ class Session:
     messages: list[Message] = field(default_factory=list)
     title: str = ""
     timestamp: str = field(default_factory=_get_timestamp)
+    request_context: RequestContext | None = None  # 最近一次模型请求的上下文记录（None = 无记录）
 
 
 class SessionManager:
@@ -208,6 +214,7 @@ class SessionManager:
         for session in self.session_map.values():
             session_dict = asdict(session)
             session_dict["messages"] = []
+            session_dict.pop("request_context", None)  # 索引只留元数据：请求上下文记录只存在会话文件首行
             lines.append(json.dumps(session_dict, ensure_ascii=False))
 
         try:
@@ -218,7 +225,9 @@ class SessionManager:
         return True
 
     def _update_session_messages(self, append: bool = False) -> bool:
-        """更新会话文件（jsonl：一行一条消息，每条以换行结尾）：rewrite 重写全量，append 只追加最后一条。
+        """更新会话文件（jsonl：一行一条记录，每条以换行结尾）：rewrite 重写全量，append 只追加最后一条消息。
+
+        rewrite 时若有请求上下文记录，先写记录行（``{"type": "request_context", ...}``）再写消息行。
 
         Args:
             append: True 只追加最后一条消息；False 重写全量。
@@ -231,10 +240,14 @@ class SessionManager:
         if not session_path.exists():
             session_path.touch()
         try:
-            messages = self.session_map[self._current_session].messages
+            session = self.session_map[self._current_session]
+            messages = session.messages
             message_count = len(messages)
             if not append:
-                lines = [json.dumps(asdict(message), ensure_ascii=False) for message in messages]
+                lines = []
+                if session.request_context is not None:
+                    lines.append(json.dumps(session.request_context.to_record(), ensure_ascii=False))
+                lines.extend(json.dumps(asdict(message), ensure_ascii=False) for message in messages)
                 session_path.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
             else:
                 with open(session_path, "a", encoding="utf-8", newline="\n") as f:
@@ -410,14 +423,49 @@ class SessionManager:
         try:
             with open(path, "r", encoding="utf-8") as f:
                 content_lines = f.readlines()
-            self.session_map[self._current_session].messages = [
-                Message(**json.loads(line.strip()))
-                for line in content_lines if line.strip()  # 容错：跳过空行
-            ]
-            return self.session_map[self._current_session]
+            messages: list[Message] = []
+            request_context: RequestContext | None = None
+            for line in content_lines:
+                line = line.strip()
+                if not line:  # 容错：跳过空行
+                    continue
+                data = json.loads(line)
+                if "role" in data:
+                    messages.append(Message(**data))
+                elif data.get("type") == REQUEST_CONTEXT_RECORD_TYPE:
+                    request_context = RequestContext.from_record(data)
+                else:
+                    _LOGGER.warning(f"[Session Load] unknown record skipped: {path.name}")
+            session = self.session_map[self._current_session]
+            session.messages = messages
+            session.request_context = request_context
+            return session
         except Exception:
             _LOGGER.exception(f"[Session Load] read failed: {path} (session={self._current_session})")
             return None
+
+    # ---------- 请求上下文记录（/export 的 system prompt / 工具定义来源，ADR-0018） ----------
+
+    def save_request_context(self, context: RequestContext) -> bool:
+        """把最近一次模型请求的上下文写进当前会话文件首行记录（内容未变时不重写文件）。
+
+        ``captured_at`` 由本方法在内容变化时置为当前本地时间；内容（除 ``captured_at`` 外）与上次记录
+        相同时不重写会话文件。
+
+        Args:
+            context: 本次请求的请求上下文（其 ``captured_at`` 被忽略）。
+
+        Returns:
+            是否写入成功（内容未变视为成功）；无当前会话时返回 False。
+        """
+        if not self._current_session:
+            return False
+        session = self.session_map[self._current_session]
+        previous = session.request_context
+        if previous is not None and replace(previous, captured_at="") == replace(context, captured_at=""):
+            return True  # 请求上下文未变化：不重写会话文件
+        session.request_context = replace(context, captured_at=_get_timestamp())
+        return self._update_session_messages(append=False)
 
 
 SESSION_MANAGER = SessionManager()
