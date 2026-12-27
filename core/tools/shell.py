@@ -4,16 +4,18 @@ terminal 工具、web_extract 的 defuddle 抓取与 build_guidelines 提示共�
 与「实际用哪个 shell」一致。
 """
 import asyncio
+import contextlib
 import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Literal
+from typing import Literal, NamedTuple
 
 from core.shared.logger import get_logger, preview
 
@@ -21,6 +23,13 @@ _LOGGER = get_logger(__name__)
 
 _WSL_BASH_RE = re.compile(r"^[a-z]:\\windows\\(?:system32|sysnative)\\bash\.exe$", re.IGNORECASE)
 _PS_UTF8_PREFIX = "try { [Console]::OutputEncoding=[System.Text.Encoding]::UTF8 } catch {}\n"
+
+# shell 退出后仍允许残留输出到达的空闲时长：后台进程继承管道时不能无限等 EOF
+OUTPUT_IDLE_GRACE_SECONDS = 0.3
+# 终止进程树后等待 shell 退出的上限
+EXIT_WAIT_SECONDS = 5.0
+# taskkill 自身的执行上限
+TASKKILL_TIMEOUT_SECONDS = 5.0
 
 
 def _is_wsl_bash(path: str) -> bool:
@@ -190,6 +199,20 @@ def hidden_console_kwargs() -> dict[str, int]:
     return {"creationflags": subprocess.CREATE_NO_WINDOW}
 
 
+def _process_group_kwargs() -> dict[str, bool]:
+    """POSIX 下让子进程独占一个会话（进程组），终止时可按进程组整组发信号。
+
+    经 start_process 启动的子进程（terminal 与 web_extract）都适用；Windows 无此参数，
+    进程树终止走 taskkill /T。
+
+    Returns:
+        subprocess 的额外启动参数；Windows 返回空 dict。
+    """
+    if os.name == "nt":
+        return {}
+    return {"start_new_session": True}
+
+
 async def start_process(invocation: ShellInvocation, cwd: str | Path | None = None) -> asyncio.subprocess.Process:
     """按 ShellInvocation 启动进程，WSL 的脚本经 stdin 传入。
 
@@ -208,6 +231,7 @@ async def start_process(invocation: ShellInvocation, cwd: str | Path | None = No
         stderr=asyncio.subprocess.PIPE,
         cwd=cwd,
         **hidden_console_kwargs(),
+        **_process_group_kwargs(),
     )
     try:
         if invocation.use_shell:
@@ -222,3 +246,214 @@ async def start_process(invocation: ShellInvocation, cwd: str | Path | None = No
         await process.stdin.drain()
         process.stdin.close()
     return process
+
+
+async def _taskkill(pid: int) -> None:
+    """Windows：用 taskkill /T 终止进程树（TerminateProcess 不会波及后代进程）。
+
+    Args:
+        pid: 子进程 pid。
+    """
+    taskkill = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32" / "taskkill.exe"
+    try:
+        killer = await asyncio.create_subprocess_exec(
+            str(taskkill), "/F", "/T", "/PID", str(pid),
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+            **hidden_console_kwargs(),
+        )
+    except OSError as e:
+        _LOGGER.warning(f"[Shell] taskkill spawn failed: {e}")
+        return
+    try:
+        await asyncio.wait_for(killer.wait(), timeout=TASKKILL_TIMEOUT_SECONDS)
+    except TimeoutError:
+        _LOGGER.warning(f"[Shell] taskkill timed out for pid={pid}")
+        killer.kill()
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(killer.wait(), timeout=1)
+
+
+def _kill_fallback(process: asyncio.subprocess.Process) -> None:
+    """单进程兜底终止：仅在 shell 尚未退出时发信号。
+
+    Args:
+        process: 已启动的子进程。
+    """
+    if process.returncode is None:
+        process.kill()
+
+
+def _kill_process_group(process: asyncio.subprocess.Process) -> None:
+    """POSIX：按进程组 SIGKILL（start_process 用 start_new_session 让子进程独占进程组）。
+
+    shell 退出后进程组仍可能活着（后台子进程持有管道），因此不因 returncode 已设而跳过。
+
+    Args:
+        process: 已启动的子进程。
+    """
+    try:
+        pgid = os.getpgid(process.pid)
+    except ProcessLookupError:
+        pgid = process.pid  # 进程已回收：start_new_session 下 pgid 等于 pid
+    except OSError as e:
+        _LOGGER.warning(f"[Shell] getpgid failed: {e}")
+        _kill_fallback(process)
+        return
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except ProcessLookupError:
+        pass  # 进程组已空
+    except OSError as e:
+        _LOGGER.warning(f"[Shell] killpg failed: {e}; falling back to process.kill()")
+        _kill_fallback(process)
+
+
+async def _wait_exit(process: asyncio.subprocess.Process) -> None:
+    """等待 shell 退出，最长 EXIT_WAIT_SECONDS 秒；超时只记日志。
+
+    Args:
+        process: 已启动的子进程。
+    """
+    if process.returncode is not None:
+        return
+    try:
+        await asyncio.wait_for(process.wait(), timeout=EXIT_WAIT_SECONDS)
+    except TimeoutError:
+        _LOGGER.warning(f"[Shell] process did not exit within {EXIT_WAIT_SECONDS:g}s after termination")
+
+
+async def kill_process_tree(process: asyncio.subprocess.Process) -> None:
+    """终止子进程及其全部后代进程并等待 shell 退出；失败只记日志，不抛异常。
+
+    只终止 shell 本身会留下它启动的子进程（npm / pytest 的孙进程），所以 Windows 走
+    taskkill /T，POSIX 按进程组 SIGKILL。Windows 上 shell 退出后父链断裂、taskkill /T
+    找不到后代，此时跳过；POSIX 上进程组仍可能存在，不因 returncode 已设而跳过。
+
+    Args:
+        process: 已启动的子进程。
+    """
+    if os.name == "nt":
+        if process.returncode is None:
+            await _taskkill(process.pid)
+    else:
+        _kill_process_group(process)
+    await _wait_exit(process)
+
+
+class ProcessOutput(NamedTuple):
+    """collect_process_output 的结果。"""
+
+    stdout: bytes
+    stderr: bytes
+    timed_out: bool
+
+
+def _close_pipe_transport(process: asyncio.subprocess.Process) -> None:
+    """shell 已退出时显式关闭管道 transport。
+
+    后台进程仍持有管道时 EOF 永不到达，未关闭的 transport 会在 Windows proactor 的
+    GC 阶段报 unclosed transport；BaseSubprocessTransport.close() 在 returncode 已设时
+    只关闭管道，不杀进程。
+
+    Args:
+        process: 已启动的子进程。
+    """
+    transport = getattr(process, "_transport", None)
+    if transport is not None:
+        transport.close()
+
+
+async def collect_process_output(
+    process: asyncio.subprocess.Process,
+    *,
+    timeout: float | None = None,
+    idle_grace: float = OUTPUT_IDLE_GRACE_SECONDS,
+) -> ProcessOutput:
+    """读取子进程的 stdout/stderr，返回 ProcessOutput(stdout, stderr, timed_out)。
+
+    与 Process.communicate() 的两点区别：
+    - timeout 到期立即返回已收集的输出（是否终止进程由调用方决定）；
+    - shell 退出后不再等管道 EOF：输出空闲 idle_grace 秒即结束读取，避免后台进程
+      继承管道时读取永久挂起。
+
+    两个读取任务把数据直接写入缓冲区（不经主循环搬运），主循环只被「有新数据 / shell 退出」
+    唤醒并判定是否到期。
+
+    Args:
+        process: 已启动的子进程。
+        timeout: 总时限（秒）；None 表示不限时。
+        idle_grace: shell 退出后允许残留输出到达的空闲时间（秒）。
+
+    Returns:
+        ProcessOutput：stdout 字节、stderr 字节、是否超时。
+    """
+    loop = asyncio.get_running_loop()
+    stdout = bytearray()
+    stderr = bytearray()
+    wakeup = asyncio.Event()
+    last_activity = loop.time()
+
+    async def read_stream(stream: asyncio.StreamReader, sink: bytearray) -> None:
+        """读取一个流直到 EOF，数据直接写入 sink；到达数据或 EOF 时唤醒主循环。
+
+        Args:
+            stream: 待读取的流。
+            sink: 目标缓冲区。
+        """
+        nonlocal last_activity
+        while True:
+            chunk = await stream.read(65536)
+            if not chunk:
+                break
+            sink.extend(chunk)
+            last_activity = loop.time()
+            wakeup.set()
+        wakeup.set()  # EOF 也要唤醒主循环：据此判定 all(reader.done())
+
+    def on_exit(_task: asyncio.Task) -> None:
+        """shell 退出：空闲宽限从退出时刻起算，并唤醒主循环。
+
+        Args:
+            _task: 已完成的 wait 任务。
+        """
+        nonlocal last_activity
+        last_activity = loop.time()
+        wakeup.set()
+
+    readers = [asyncio.create_task(read_stream(process.stdout, stdout)),
+               asyncio.create_task(read_stream(process.stderr, stderr))]
+    exit_task = asyncio.create_task(process.wait())
+    exit_task.add_done_callback(on_exit)
+
+    deadline = loop.time() + timeout if timeout is not None else None
+    timed_out = False
+    try:
+        while True:
+            if exit_task.done() and all(reader.done() for reader in readers):
+                break
+            now = loop.time()
+            if deadline is not None and now >= deadline:
+                timed_out = True
+                break
+            if exit_task.done() and now - last_activity >= idle_grace:
+                break  # shell 已退出：不再等仍被后台进程持有的管道
+            wake_at = deadline
+            if exit_task.done():
+                idle_deadline = last_activity + idle_grace
+                wake_at = idle_deadline if wake_at is None else min(wake_at, idle_deadline)
+            wait_limit = wake_at - now if wake_at is not None else None
+            wakeup.clear()
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(wakeup.wait(), timeout=wait_limit)
+    finally:
+        for reader in readers:
+            reader.cancel()
+        await asyncio.gather(*readers, return_exceptions=True)
+        if not exit_task.done():
+            exit_task.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await exit_task
+        if process.returncode is not None:
+            _close_pipe_transport(process)
+    return ProcessOutput(bytes(stdout), bytes(stderr), timed_out)

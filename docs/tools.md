@@ -20,7 +20,7 @@
 
 | 工具 | 参数 | 说明 |
 | --- | --- | --- |
-| `terminal` | `command`, `should_run_in_background` | shell 执行（同步路径 120s 超时），非零退出码按工具错误返回（详情含退出码与输出）；`should_run_in_background=true` 或命中慢命令启发式时自动转后台 |
+| `terminal` | `command`, `timeout=None`, `should_run_in_background` | shell 执行：默认不限时，模型可传 `timeout`（秒，上限 86400），到期终止进程树、错误详情为超时状态行 + 已产生的输出；非零退出码按工具错误返回（详情含退出码与输出，POSIX 信号终止换算为 128+N）；shell 退出后不等管道 EOF（残留输出空闲 300ms 收尾）；`should_run_in_background=true` 或命中慢命令启发式时自动转后台 |
 | `read_file` | `path`, `limit=2000`, `offset=1` | 分页读取文本（默认 2000 行 / 50KB，任一先到即停），超限时返回续读 offset 提示；图片路径（png/jpg/jpeg/gif/webp，单图 ≤ 5 MB，超出时等比缩小）与 `http(s)` 图片 URL 作为图片附件返回，供视觉模型使用；`limit` / `offset` 仅对文本有效 |
 | `write_file` | `path`, `content` | 整文件写入（自动建父目录，覆盖原内容；小改请用 `edit_file`），执行前计算 diff 预览，成功后与结果同卡展示；UTF-8，内容里的 `\r\n` 归一为目标换行风格（已有文件沿用原 LF / CRLF 风格，新文件 LF），保留原文件权限，内容未变时短路不改写 |
 | `edit_file` | `path`, `old_text`, `new_text` | 单次精确替换（`old_text` 必须非空且唯一），执行前计算 diff 预览，成功后与结果同卡展示；保留原文件 LF / CRLF 风格与权限，混合换行按多数行统一 |
@@ -28,7 +28,7 @@
 | `grep` | `pattern`, `path=""`, `file_pattern="*"`, `skip_hidden_and_ignored=true` | 正则搜文件内容（Python `re` 语法），返回 `path:line:content` 单行记录，按路径 / 行号排序，最多 50 条；`path` 可为文件或目录，缺省为工作目录且不得越界；`file_pattern` 按路径尾部过滤；默认跳过隐藏与 .gitignore 命中项（`skip_hidden_and_ignored=false` 放开），含 NUL 的文件不搜；优先 ripgrep，缺失时回退纯 Python，两条路径的隐藏 / .gitignore 取舍与行模型一致（回退只实现 .gitignore）；部分路径不可读时保留命中并附警告 |
 | `clarify` | `options`, `multi_select=false` | 停靠区选项列表询问用户（main / sub-agent）：单选或 Space 多选 + Enter 确认，末尾 Other 可键入自定义回答，Esc 取消 |
 | `web_search` | `query`, `max_results=10` | 联网搜索：按已配置 Key 的提供方顺序（Firecrawl → Tavily → Exa）尝试，失败自动禁用该提供方，最终回退免 Key 的 ddgs；`max_results` 最小 1 |
-| `web_extract` | `url` | 抓取网页正文：先 `npx defuddle` 解析，再按同一提供方顺序回退，最终 ddgs；结果截断 15000 字符 |
+| `web_extract` | `url` | 抓取网页正文：先 `npx defuddle` 解析，再按同一提供方顺序回退，最终 ddgs；结果截断 15000 字符；子进程经 terminal 同一启动器（隐藏控制台、POSIX 独立进程组） |
 
 工具经 `ToolContext` 拿到取消信号、工作目录与发起者身份（`run` / `arun` 的 `tctx` 参数）。
 
@@ -80,6 +80,7 @@ running in the background, task id: <bg-id>; the result will be returned automat
 （`completed` / `error` / `cancelled`）/ `<tool>` / `<result>`，右栏 Background Tasks 同步显示状态。
 
 运行中且可停的条目行尾有 `■`：点击即指名停止（句柄跨回合有效；Esc 仍按旧路径取消本回合
-启动的工作，见 [ADR-0009](adr/0009-background-cancel.md)）。原生异步任务经 `task.cancel()` 停掉（`terminal`
-会 terminate 子进程），结果仍经同一通知通道回传，状态为 `cancelled`。worker 线程路径
+启动的工作，见 [ADR-0009](adr/0009-background-cancel.md)）。原生异步任务经 `task.cancel()` 停掉
+（`terminal` 终止整个进程树：Windows `taskkill /F /T`、POSIX 进程组 SIGKILL），结果仍经同一通知通道回传，
+状态为 `cancelled`。worker 线程路径
 （纯同步工具）没有可杀句柄，不给 `■`。
