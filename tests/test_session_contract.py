@@ -27,6 +27,25 @@ def test_reset_clears_current_session(session_manager):
     assert session_manager.load_messages() == []
 
 
+def test_session_title_set_by_first_user_message_and_then_fixed(session_manager):
+    session_manager.add_message({"role": "user", "content": "first"})
+    session_manager.add_message({"role": "user", "content": "second"})
+    session_manager.add_message({"role": "user", "content": "third"})
+
+    assert session_manager.session_map[session_manager.current_session].title == "first"
+    rows = [json.loads(line) for line in config.PATHS.SESSION_INDEX_FILE.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    assert rows[0]["title"] == "first", "落盘索引中的标题须为首条用户消息确定的固定标题"
+
+
+def test_synthetic_first_user_message_does_not_lock_title(session_manager):
+    session_manager.add_message({"role": "user", "content": "<compacted_messages>\nsummary\n</compacted_messages>"})
+    session_manager.add_message({"role": "user", "content": "real request"})
+    session_manager.add_message({"role": "user", "content": "follow-up"})
+
+    assert session_manager.session_map[session_manager.current_session].title == "real request"
+
+
 def test_add_message_accepts_message_object_and_dict(session_manager):
     session_manager.add_message(Message(role="user", content="typed"))
     session_manager.add_message({"role": "assistant", "content": "plain"})

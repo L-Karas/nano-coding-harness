@@ -42,7 +42,8 @@ def test_skill_invocation_sets_title_and_is_forkable(session_manager):
     session_manager.add_message({"role": "user", "content": "[Invoke skill 'review']"})
     session_manager.add_message({"role": "user", "content": "[Invoke skill 'review'] auth"})
 
-    assert session_manager.session_map[session_manager.current_session].title == "[Invoke skill 'review'] auth"
+    # 标题由首条用户消息确定后固定，第二条技能调用消息不再改写标题
+    assert session_manager.session_map[session_manager.current_session].title == "[Invoke skill 'review']"
     assert [m.content for m in session_manager.load_user_messages()] == [
         "[Invoke skill 'review']",
         "[Invoke skill 'review'] auth",

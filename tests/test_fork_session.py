@@ -59,6 +59,7 @@ def test_fork_session_persists_prefix_and_excludes_picked(session_manager):
     assert [m.content for m in _read_back(session_manager, forked.id).messages] == ["u1", "a1"]
     # 分叉后追加消息，前缀仍在（append 不会覆盖 rewrite 落盘的历史）
     session_manager.add_message({"role": "user", "content": "u2-edited"})
+    assert forked.title == "[Fork] u2", "fork 标题固定，不随追加消息改写"
     assert [m.content for m in _read_back(session_manager, forked.id).messages] == ["u1", "a1", "u2-edited"]
 
 
@@ -73,6 +74,7 @@ def test_fork_session_from_first_user_message_creates_no_file_or_index(session_m
 
     # 首条消息落盘时才建档、入索引
     session_manager.add_message({"role": "user", "content": "u1-edited"})
+    assert forked.title == "[Fork] u1", "空前缀 fork 的标题同样固定，不被首条消息改写"
     assert (config.PATHS.SESSION_DIR / forked.id).exists()
     assert forked.id in _index_ids(session_manager)
     assert [m.content for m in _read_back(session_manager, forked.id).messages] == ["u1-edited"]

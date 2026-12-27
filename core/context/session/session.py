@@ -120,17 +120,23 @@ class SessionManager:
         return estimate_size(self.load_messages()) if self._current_session else 0
 
     def _update_session_title(self, content: Any) -> None:
-        """用最新一条非合成用户消息覆盖当前会话标题。
+        """仅在当前会话尚无标题时，用首条非合成用户消息设置标题；标题设置后固定，不再更新。
+
+        新建会话标题为空，由首条非合成用户消息确定标题（合成用户消息先到达时不占用标题）；
+        已有标题的会话（标题已由首条用户消息确定，或 fork 会话自带 ``[Fork]`` 标题）保持不变。
 
         Args:
             content: 用户消息内容。
         """
         if not self._current_session:
             return
+        session = self.session_map[self._current_session]
+        if session.title:
+            return
         text = content_text(content)
         if is_synthetic_content(text):
             return
-        self.session_map[self._current_session].title = _title_truncate(text)
+        session.title = _title_truncate(text)
 
     def add_message(self, message: Message | dict) -> bool:
         """新增并保存消息（dict 会在入口归一为 Message），若当前会话不存在，则创建新会话。
