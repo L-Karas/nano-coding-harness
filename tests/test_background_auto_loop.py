@@ -63,7 +63,7 @@ def test_cron_fires_notify_not_background_card(monkeypatch):
     calls, added, notices, cards = [], [], [], []
     state = RuntimeState()
     monkeypatch.setattr(bt, "RUNTIME_STATE", state)
-    queue = [SimpleNamespace(prompt="daily report")]
+    queue = [SimpleNamespace(id="cron-1", prompt="daily report")]
 
     _stop_after(monkeypatch, 3)
     monkeypatch.setattr(lwi, "consume_cron_queue", lambda: [queue.pop()] if queue else [])
@@ -77,9 +77,33 @@ def test_cron_fires_notify_not_background_card(monkeypatch):
         pass
 
     assert calls == ["turn"]
-    assert notices and "daily report" in notices[0][0][0]
+    assert notices and notices[0][0][0] == "Cron prompt: daily report"
     assert notices[0][1].get("title") == "⏰ Cron Triggered"
+    assert added and added[0]["content"] == lwi.INJECTION_MESSAGES_TEMPLATE.format(
+        content="[Scheduled Cron]\ndaily report"), "注入文案与 run() 路径共用同一格式"
     assert cards == [], "cron 注入不应渲染后台结果卡片"
+
+
+def test_mid_turn_injection_renders_card(monkeypatch):
+    """回合进行中由 run() 循环顶部消费的后台结果同样要渲染 notice 卡片。
+
+    回归：曾只在 auto_loop 的 prepare 里渲染，run() 的循环顶部消费后只写会话不上屏，
+    UI 回放又跳过注入消息，导致该通知在界面上永久不可见。
+    """
+    added, cards = [], []
+    state = RuntimeState()
+    monkeypatch.setattr(bt, "RUNTIME_STATE", state)
+    bg_id = state.allocate_background_id()
+    state.register_background(bg_id, "terminal()")
+    state.complete_background(bg_id, ToolResult(content="mid-turn output"))
+    monkeypatch.setattr(lwi.SESSION_MANAGER, "add_message", added.append)
+    monkeypatch.setattr(interaction, "render_background_notification", lambda *a, **k: cards.append(a))
+
+    notes = lwi.inject_background_notifications()
+
+    assert notes, "应先取到通知文本"
+    assert added and "mid-turn output" in added[0]["content"], "结果应作为注入消息写入会话"
+    assert [note for card in cards for note in card] == notes, "每条通知都应渲染 notice 卡片"
 
 
 def test_running_task_does_not_trigger(monkeypatch):

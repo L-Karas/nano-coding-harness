@@ -15,7 +15,7 @@ from core.config import CONFIGMANAGER
 from core.context.compact import compact_history, prepare_messages
 from core.context.prompt import build_system_prompt
 from core.context.session import SESSION_MANAGER
-from core.cron_scheduler import consume_cron_queue
+from core.cron_scheduler import CronJob, consume_cron_queue
 from core.recovery.error_recovery import RecoveryState
 from core.runtime_context import AgentRunContext, AgentInterrupted, ToolContext
 from core.shared.logger import get_logger, preview
@@ -149,14 +149,7 @@ class AgentRuntime:
             while True:
                 ctx.raise_if_cancelled()
 
-                fired_crons = consume_cron_queue()
-                for cron in fired_crons:
-                    SESSION_MANAGER.add_message({
-                        "role": "user",
-                        "content": INJECTION_MESSAGES_TEMPLATE.format(content=f"[Scheduled cron] {cron.prompt}")
-                    })
-                    interaction.notify(f"Cron prompt: {cron.prompt}", title="⏰ Cron Injected")
-                    _LOGGER.info(f"[Cron] injected {cron.id} prompt={preview(cron.prompt)}")
+                inject_cron_prompts(consume_cron_queue())
 
                 ctx.raise_if_cancelled()
                 inject_background_notifications()
@@ -246,8 +239,29 @@ class AgentRuntime:
                                 f"{[type(t).__name__ for t in pending]}")
 
 
+def inject_cron_prompts(jobs: list[CronJob]) -> None:
+    """把到期 cron 提示词写成注入消息、发 toast 并记日志。
+
+    注入文案、toast 文案与日志与消费路径无关，统一在此处组装（run() 循环顶部与
+    auto_loop 的 prepare 共用）。
+
+    Args:
+        jobs: 本次到期的定时任务。
+    """
+    for job in jobs:
+        SESSION_MANAGER.add_message({
+            "role": "user",
+            "content": INJECTION_MESSAGES_TEMPLATE.format(content=f"[Scheduled Cron]\n{job.prompt}"),
+        })
+        interaction.notify(f"Cron prompt: {job.prompt}", title="⏰ Cron Triggered")
+        _LOGGER.info(f"[Cron] injected {job.id} prompt={preview(job.prompt)}")
+
+
 def inject_background_notifications() -> list[str]:
-    """把已完成的后台任务结果写成注入消息（UI 回放会跳过它，只喂模型）。
+    """把已完成的后台任务结果写成注入消息，并逐条渲染通知卡片。
+
+    渲染与注入放在同一处：两条消费路径（run() 循环顶部、auto_loop 的 prepare）都会调用本函数，
+    UI 回放会跳过注入消息，故渲染只能发生在消费时刻。
 
     Returns:
         本次注入的通知文本列表。
@@ -258,6 +272,8 @@ def inject_background_notifications() -> list[str]:
             "role": "user",
             "content": INJECTION_MESSAGES_PREFIX + "\n".join(notes) + INJECTION_MESSAGES_SUFFIX,
         })
+        for note in notes:
+            interaction.render_background_notification(note)
     return notes
 
 
@@ -280,19 +296,11 @@ def auto_loop(agent: AgentRuntime) -> None:
                 有需要处理的工作时为 True。
             """
             fired = consume_cron_queue()
-            for job in fired:
-                SESSION_MANAGER.add_message({
-                    "role": "user",
-                    "content": INJECTION_MESSAGES_TEMPLATE.format(content=f"[Scheduled Cron]\n{job.prompt}")
-                })
-                interaction.notify(f"Cron Auto Prompt: {job.prompt}", title="⏰ Cron Triggered")
+            inject_cron_prompts(fired)
 
             notes = inject_background_notifications()
-            if not fired and not notes:  # 等锁期间已被运行中的回合消费
-                return False
-            for note in notes:
-                interaction.render_background_notification(note)
-            return True
+            # 均为空说明等锁期间已被运行中的回合消费
+            return bool(fired or notes)
 
         try:
             agent.run_turn(prepare=_prepare)

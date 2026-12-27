@@ -14,12 +14,13 @@ def test_tui_commands_do_not_render_background_cards():
     assert "render_background_notification" not in source
 
 
-def test_agent_loop_renders_background_card_only_inside_auto_loop():
-    """唯一调用点必须在 auto_loop 函数体内（收集后台结果后逐条上屏）。"""
+def test_agent_loop_renders_background_card_in_injection_function():
+    """唯一调用点必须在 inject_background_notifications 函数体内：两条消费路径（run() 循环顶部、
+    auto_loop 的 prepare）都要经过它渲染，避免后台结果只写会话不上屏。"""
     source = (ROOT / "core/agent_loop.py").read_text(encoding="utf-8")
     call = "interaction.render_background_notification("
     assert source.count(call) == 1
-    auto_loop = source[source.index("def auto_loop("):]
-    assert call in auto_loop
-    assert auto_loop.index(call) < auto_loop.index("def start_agent_runtime("), \
-        "后台结果卡片不能在 auto_loop 之外渲染"
+    body = source[source.index("def inject_background_notifications("):]
+    assert call in body
+    assert body.index(call) < body.index("def auto_loop("), \
+        "后台结果卡片必须在 inject_background_notifications 内渲染"
