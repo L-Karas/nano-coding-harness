@@ -189,7 +189,7 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         with Horizontal(id="main"):  # 左 4fr 聊天区 / 右 1fr 信息栏（比例见 app.css）
             with Vertical(id="left"):
                 yield _Welcome(title, subtitle)
-                yield _ChatBoard(id="chat")
+                yield _ChatBoard(id="chat", on_bottom=self.board.on_scrolled_to_bottom)
                 yield _ChatDock(id="dock", session_tokens=self._session_tokens)
             with Vertical(id="right", classes="-collapsed"):  # 默认折叠，三区非空时 right_panel.sync 自动展开
                 with Vertical(id="info-tab"):  # 分栏线旁的 »/« 折叠开关
@@ -202,7 +202,7 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
     def on_mount(self) -> None:
         """挂载后聚焦输入框、钉底聊板并启动状态轮询。"""
         self._prompt().focus()
-        self.parts.board.anchor()  # 钉底：溢出时保持贴底，用户上滚解除、滚回底部恢复
+        self.board.anchor()  # 钉底：溢出时保持贴底，用户上滚解除、滚回底部恢复
         self._set_welcome(True)
         self._refresh_footer()
         _set_terminal_title(self._driver, TERMINAL_TITLE)
@@ -274,11 +274,15 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         Args:
             event: 点击事件。
 
-        卡片正文点击 = 展开/收起；»/« 点击 = 折叠/展开右栏（分区点击由 _InfoPanel 处理）。
+        卡片正文点击 = 展开/收起；占位卡点击 = 挂回更早的一批卡片；»/« 点击 = 折叠/展开
+        右栏（分区点击由 _InfoPanel 处理）。
         """
         target = event.widget
         if target.has_class("-expandable"):
             target.toggle_expand()
+            return
+        if any(node.has_class("placeholder") for node in target.ancestors_with_self):
+            self.board.load_earlier()
             return
         if target.id != "info-tab-glyph":
             return
@@ -417,7 +421,6 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         self._prompt().text = ""
         if not query:
             return
-        self.parts.board.anchor()  # 新回合开始：滚回底部并重新钉底
         self._dispatch_query(query)
 
 

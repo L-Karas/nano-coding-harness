@@ -280,6 +280,12 @@ Toast, Toast:ansi { background: #1e293b; }
 .card.sessions  { background: #0c1a2e; border-left: heavy #38bdf8; }
 .card.perm      { background: #3b2a10; border-left: heavy #f59e0b; }
 
+/* 窗口化挂载的顶部占位卡（更早的消息已卸出 DOM，Board._sync_placeholders）：
+   单行、不带左边色条；整卡可点（pointer），点击挂回上一批更早的卡片
+   （路由见 ui_textual.ChatApp.on_click 的 placeholder 类判定） */
+.card.placeholder { padding: 0 2; background: #1e293b; pointer: pointer; }
+.card.placeholder .card-body { color: $secondary-text; }
+
 /* ── 弹窗（/sessions /skills /provider /model /effort / API Key）──
    遮罩保持全透明：底层主界面是 ansi_default / transparent（无 RGB 值），半透明合成会
    把它当纯黑参与混合、窗外整片发黑。弹窗本体靠居中 + 圆角描边与主界面区分 */

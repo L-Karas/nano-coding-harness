@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any
 
 from pyfiglet import figlet_format
@@ -51,7 +52,40 @@ class _Welcome(Static):
 
 
 class _ChatBoard(VerticalScroll):
-    """聊天画板：不满一屏时消息从顶部向下填充，溢出后钉底（anchor）。"""
+    """聊天画板：不满一屏时消息从顶部向下填充，溢出后钉底（anchor）。
+
+    向下滚动到达底边时调用构造参数 `on_bottom`（ChatApp 挂接 Board.on_scrolled_to_bottom，
+    收敛窗口化挂载在上滚期间放宽的卡片数）。"""
+
+    def __init__(
+        self,
+        *children: Any,
+        on_bottom: Callable[[], None] | None = None,
+        **kwargs: Any,
+    ) -> None:
+        """初始化画板。
+
+        Args:
+            children: 透传给 VerticalScroll 的子部件。
+            on_bottom: 滚动位置到达（或越过）底边时的回调；None 表示不通知。
+            kwargs: 透传给 VerticalScroll 的其余参数。
+        """
+        super().__init__(*children, **kwargs)
+        self._on_bottom = on_bottom
+
+    def watch_scroll_y(self, old_value: float, new_value: float) -> None:
+        """滚动位置变化：向下滚动到达（或越过）底边时通知宿主。
+
+        Args:
+            old_value: 变化前的滚动位置。
+            new_value: 变化后的滚动位置。
+
+        只认向下滚动：布局内容收缩时 `_scroll_update` 会把越界的 scroll_y 钳回底部
+        （new_value < old_value），那不是用户滚回底部，不能触发窗口收敛。
+        """
+        super().watch_scroll_y(old_value, new_value)
+        if self._on_bottom is not None and new_value >= self.max_scroll_y > old_value:
+            self._on_bottom()
 
     def set_reactive(self, reactive: Any, value: Any) -> None:
         """钳制滚动响应式值，避免未溢出时被钉到底边。

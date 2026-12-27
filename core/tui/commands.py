@@ -300,6 +300,7 @@ class _CommandFlow:
                                error_title="⚠️ Agent Error"):
             self._reject_busy()
             return
+        self.board.anchor()  # 新回合开始：跳回最新窗口（若曾向上翻页）并重新钉底
         render_user_input(query)
 
     def _turn_worker(self, query: str) -> None:

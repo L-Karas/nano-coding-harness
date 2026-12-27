@@ -89,7 +89,6 @@ def test_compact_command_guards(monkeypatch):
     events.clear()
     # 回合进行中：/compact 在 on_input_submitted 里走 busy 分支被拒，到不了 _run_compact
     mark_busy(app, True)
-    app.parts = SimpleNamespace(board=SimpleNamespace(anchor=lambda: None))
     app._run_compact = lambda: events.append(("ran",))
     app.on_input_submitted(SimpleNamespace(value="/compact"))
     assert events == [("notice", "⏳ Busy", "Previous turn is still running, please wait…", "information")], events
