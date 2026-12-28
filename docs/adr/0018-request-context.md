@@ -50,16 +50,21 @@ accepted
   显式标注 `Rebuilt at export` 与 `it is not what the model actually received`。
 
 导出页面由 Python 侧预渲染静态 DOM（打开即见内容、可用 pytest 断言 HTML 字符串），内联一小段 JS 只做
-交互（折叠 / 搜索 / 过滤 / 大纲跳转 / 侧边栏拖拽调宽），不内嵌原始 JSON，也不在浏览器里渲染消息。
-页面文案统一英文；消息列在剩余宽度内居中（`#content` 限宽 + `margin: 0 auto`）；侧边栏宽度可拖拽
-（240–840 px，双击复位，宽度记忆写 localStorage，file:// 下不可用时静默忽略）。导出页只保留大纲的
-**定位**功能（条目标识 `id` + 大纲 `href` 跳转 + `scroll-margin-top: 96px` 避开 sticky 工具栏），
-不提供复制链接按钮（pi 的 copy-link 是给深链定位用的，本导出不需要）。大纲条目角色用完整标签：
-用户消息 `[user]`、没有工具调用的 assistant `[assistant]`（带工具调用的 assistant 由 `[tool]` 条目
-代表）、工具调用 `[tool]`、注入消息 `[injection]`（合成消息不入大纲）；大纲高亮只切换 `active` 类，
-不自动滚动侧边栏（避免滚到底后被拉回顶端）。工具调用与结果按 `tool_call_id` 合并成一张卡，diff 超过
-20 行时与工具结果同规则折叠（前 10 行预览 + 全文，`Tools` 全局按钮一并展开）；System Prompt 卡片同样
-按 Markdown 渲染（预览与全文共用 `core/export/markdown.py`）。该渲染器只放行换行标签 `<br>`（记忆 /
+交互（折叠 / 搜索 / 过滤 / 大纲跳转 / 消息 id 复制 / 侧边栏拖拽调宽），不内嵌原始 JSON，也不在浏览器里
+渲染消息。页面文案统一英文；消息列在剩余宽度内居中（`#content` 限宽 + `margin: 0 auto`）；侧边栏宽度
+可拖拽（240–840 px，双击复位，宽度记忆写 localStorage，file:// 下不可用时静默忽略）。导出页只保留大纲
+的**定位**功能（条目标识 `id` + 大纲 `href` 跳转 + `scroll-margin-top: 96px` 避开 sticky 工具栏），
+不提供复制链接按钮（pi 的 copy-link 是给深链定位用的，本导出不需要）；大纲点击后在目标条目 / 工具卡上
+播放 `jump-highlight` 高亮动画（1.6 秒，`animationend` 后清除类名）。每条消息条目头部与每张工具卡头部
+右上角有 id 复制按钮（按钮面只显示 `ID`，不展示完整 id；点击复制消息 id，成功 / 失败在按钮上显示
+`✓` / `✗` 约 1.2 秒；优先 Clipboard API，不可用时回退 `execCommand("copy")`；按钮文案不参与搜索匹配）。
+大纲条目角色用完整标签：用户消息 `[user]`、没有工具调用的 assistant `[assistant]`（带工具调用的
+assistant 由 `[tool]` 条目代表）、工具调用 `[tool]`、注入消息 `[injection]`（标签为橙色；合成消息不入
+大纲）；工具失败（结果以 `TOOL_ERROR_PREFIX` 开头）的 `[tool]` 条目标签为红色（`error` 类）。大纲高亮
+只切换 `active` 类，不自动滚动侧边栏（避免滚到底后被拉回顶端）。工具调用与结果按 `tool_call_id` 合并
+成一张卡，diff 超过 20 行时与工具结果同规则折叠（前 10 行预览 + 全文；全文开关文案折叠态
+`Show all N lines`、展开态 `Collapse`，`Expand Tools` / `Expand Thinking` / `Expand all` 全局按钮一并
+展开）；System Prompt 卡片同样按 Markdown 渲染（预览与全文共用 `core/export/markdown.py`）。该渲染器只放行换行标签 `<br>`（记忆 /
 工具表单元格把换行序列化成 `<br>`、竖线转义成 `\|`，见 `core.context.prompt._escape_table_cell`），
 其余原始 HTML 一律按文本转义；表格拆行按未转义竖线切分并把 `\|` 还原为字面量竖线。消息部分以会话记录
 为准（保留 usage / diff / 推理等分析元数据），不另渲染请求视图；页面信息区注明请求视图与记录之间的
@@ -112,6 +117,9 @@ accepted
 - 记录是「最近一次请求」：同一会话中途切换模型 / 思考档位后，页面上展示的是最后一次请求的参数；
   历史请求的差异不保留；无请求序号字段。
 - 会话按秒级时间戳落盘、token 无费用字段：导出页只展示时间戳与 token 汇总，不展示「耗时」与费用。
-- 导出页的搜索 / 过滤 / 折叠是纯前端交互；`body.hide-tools` 只隐藏卡片，不改变消息条目的可见计数口径
-  （状态栏按 `article.entry` 可见数统计）。侧边栏宽度记忆依赖 localStorage，file:// 下被禁用时每次
-  打开回到默认 300 px。
+- 导出页的搜索 / 过滤 / 折叠是纯前端交互；类型过滤按钮（Assistant / Tool / User，可多选）各自切换
+  `body.hide-assistant` / `body.hide-tool` / `body.hide-user` 类，只隐藏对应元素：隐藏 Assistant 时
+  带工具卡的助手条目（`entry assistant has-tools`）保留工具卡、只隐藏自身文本部分，工具卡由 Tool 过滤
+  控制；System Prompt 卡片与 Tool definitions 卡片不受类型过滤影响（原 User only 的隐藏行为不再提供）。
+  状态栏按 `article.entry` 可见数统计（高度为 0 的空壳条目不计入）。侧边栏宽度记忆依赖 localStorage，
+  file:// 下被禁用时每次打开回到默认 300 px。

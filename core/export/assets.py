@@ -4,6 +4,7 @@ CSS = """
 :root{
   --bg:#21252c; --card:#282c34; --border:#3a3f47; --text:#dee0e1; --muted:#9da5a9; --dim:#7e888e;
   --accent:#a798d7; --blue:#5fa8cc; --green:#68b78d; --red:#ea7f81; --yellow:#cd9a22;
+  --orange:#e08c3c;
   --user-bg:#213b49; --tool-bg:#34383a; --tool-err:#5b282a; --injected-bg:#3a3055;
   --mark-bg:#4e2f1b; --code-bg:#1c2025;
   --sidebar-width:300px;
@@ -44,7 +45,8 @@ body.sidebar-hidden #sidebar-resizer{display:none}
 .outline-item.role-user .role-tag{color:var(--blue)}
 .outline-item.role-assistant .role-tag{color:var(--green)}
 .outline-item.role-tool .role-tag{color:var(--accent)}
-.outline-item.role-injection .role-tag{color:#c9b8f0}
+.outline-item.role-tool.error .role-tag{color:var(--red)}
+.outline-item.role-injection .role-tag{color:var(--orange)}
 .outline-item .label{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Sidebar resizer */
 #sidebar-resizer{width:6px;flex:none;cursor:col-resize;background:transparent;
@@ -90,7 +92,19 @@ body.sidebar-resizing{cursor:col-resize;user-select:none}
 .entry.tool{border-left-color:var(--yellow)}
 /* 锚点跳转时给 sticky 工具栏留出空间，目标内容不被顶出视口 */
 .entry,.tool-card{scroll-margin-top:96px}
+/* 大纲点击定位后的目标高亮（动画结束后恢复条目自身背景色） */
+@keyframes jump-highlight{
+  0%{box-shadow:0 0 0 2px var(--blue),0 0 14px rgba(95,168,204,.8);background-color:#2f4a5a}
+  100%{box-shadow:0 0 0 0 rgba(95,168,204,0)}
+}
+.entry.jump-highlight,.tool-card.jump-highlight{animation:jump-highlight 1.6s ease-out}
 .entry-head{display:flex;align-items:center;gap:8px;margin-bottom:4px;font-size:11px}
+/* 条目 / 工具卡右上角的 id 复制按钮：按钮面只显示 ID，点击复制完整 id */
+.copy-id{margin-left:auto;flex:none;padding:0 6px;font-size:10px;line-height:16px;
+  color:var(--dim);background:transparent;border:1px solid var(--border);border-radius:3px}
+.copy-id:hover{color:var(--text);background:#333942}
+.copy-id.copied{color:var(--green);border-color:var(--green)}
+.copy-id.copy-failed{color:var(--red);border-color:var(--red)}
 .role{font-weight:bold;text-transform:uppercase;letter-spacing:.04em}
 .entry.user .role{color:#8fd0f0}
 .entry.assistant .role{color:var(--accent)}
@@ -144,11 +158,14 @@ pre.diff{background:var(--code-bg);border-radius:4px;padding:6px 8px;font-size:1
 /* 搜索与过滤 */
 mark{background:var(--mark-bg);color:#ffd9a0;border-radius:2px}
 .search-hidden{display:none !important}
-body.hide-thinking details.thinking{display:none}
-body.hide-tools .tool-card,
-body.hide-tools .entry.tool{display:none}
-body.only-user .entry:not(.user){display:none}
-body.only-user #system-card,body.only-user #tools-card{display:none}
+/* 消息类型过滤（Assistant / Tool / User 多选；按钮激活 = 展示该类型） */
+body.hide-user .entry.user{display:none}
+body.hide-tool .tool-card,
+body.hide-tool .entry.tool{display:none}
+body.hide-assistant .entry.assistant:not(.has-tools){display:none}
+body.hide-assistant .entry.assistant.has-tools > :not(.tool-card){display:none}
+body.hide-assistant .entry.assistant.has-tools{background:transparent;border-left-color:transparent;
+  padding:0;margin:0}
 footer{color:var(--dim);font-size:11px;margin-top:20px;text-align:center}
 """
 
@@ -167,19 +184,20 @@ JS = r"""
   function updateStatus() {
     if (!statusEl) return;
     var visible = 0;
-    entries.forEach(function (el) { if (el.offsetParent !== null) visible += 1; });
+    // 助手隐藏但保留工具卡外壳时，外壳无可见内容（高度为 0），不计入可见条目
+    entries.forEach(function (el) {
+      if (el.offsetParent !== null && el.offsetHeight > 0) visible += 1;
+    });
     var text = "Visible " + visible + " / " + entries.length;
     if (searchInput && searchInput.value.trim()) text += " · " + matchedEntries + " matches";
     statusEl.textContent = text;
   }
 
-  // ---- 过滤开关 ----
-  Array.prototype.forEach.call(document.querySelectorAll(".toggle"), function (btn) {
+  // ---- 消息类型过滤（Assistant / Tool / User 可多选；按钮激活 = 展示该类型）----
+  Array.prototype.forEach.call(document.querySelectorAll(".toggle[data-role]"), function (btn) {
     btn.addEventListener("click", function () {
-      var mode = btn.getAttribute("data-toggle");
-      var cls = mode === "user-only" ? "only-user" : "hide-" + mode;
-      body.classList.toggle(cls);
-      btn.classList.toggle("active", body.classList.contains(cls));
+      var hidden = body.classList.toggle("hide-" + btn.getAttribute("data-role"));
+      btn.classList.toggle("active", !hidden);
       updateStatus();
     });
   });
@@ -203,6 +221,19 @@ JS = r"""
   });
   if (expandAll) expandAll.addEventListener("click", function () {
     toggleDetails("#messages details, #system-card details, #tools-card details", expandAll);
+  });
+
+  // ---- 全文开关文案随展开状态切换（折叠：Show all N lines / 展开：Collapse）----
+  Array.prototype.forEach.call(document.querySelectorAll("details.tool-output"), function (detail) {
+    var summary = detail.querySelector("summary");
+    if (!summary) return;
+    var showText = summary.textContent;  // 初始文本即折叠态文案
+    var hideText = summary.getAttribute("data-hide");
+    if (!hideText) return;
+    detail.addEventListener("toggle", function () {
+      summary.textContent = detail.open ? hideText : showText;
+      scheduleSearchRefresh();
+    });
   });
 
   // ---- 搜索（空格分词 AND，命中高亮）----
@@ -258,7 +289,9 @@ JS = r"""
     var walker = document.createTreeWalker(entry, NodeFilter.SHOW_TEXT, {
       acceptNode: function (node) {
         var tag = node.parentNode && node.parentNode.nodeName;
-        if (tag === "SCRIPT" || tag === "STYLE" || tag === "MARK") return NodeFilter.FILTER_REJECT;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "MARK" || tag === "BUTTON") {
+          return NodeFilter.FILTER_REJECT;
+        }
         return node.nodeValue && node.nodeValue.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_REJECT;
       }
     });
@@ -267,6 +300,20 @@ JS = r"""
     nodes.forEach(function (node) {
       if (marks.length < MAX_MARKS) highlightTextNode(node, terms);
     });
+  }
+
+  // 条目的检索串：排除按钮文案（如复制按钮的 ID），避免污染搜索命中
+  function entryText(entry) {
+    var parts = [];
+    var walker = document.createTreeWalker(entry, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        var tag = node.parentNode && node.parentNode.nodeName;
+        return tag === "SCRIPT" || tag === "STYLE" || tag === "BUTTON"
+          ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    while (walker.nextNode()) parts.push(walker.currentNode.nodeValue);
+    return parts.join("").toLowerCase();
   }
 
   function runSearch() {
@@ -279,7 +326,7 @@ JS = r"""
         entry.classList.remove("search-hidden");
         return;
       }
-      var haystack = (entry.textContent || "").toLowerCase();
+      var haystack = entryText(entry);
       var hit = terms.every(function (term) { return haystack.indexOf(term) !== -1; });
       entry.classList.toggle("search-hidden", !hit);
       if (hit) {
@@ -288,6 +335,13 @@ JS = r"""
       }
     });
     updateStatus();
+  }
+
+  // 全文开关切换会改写 summary 文案：搜索激活时重跑一次高亮，使命中标记与当前文本一致
+  function scheduleSearchRefresh() {
+    if (!marks.length) return;
+    if (searchTimer) clearTimeout(searchTimer);
+    searchTimer = setTimeout(runSearch, 0);
   }
 
   var searchTimer = null;
@@ -310,6 +364,51 @@ JS = r"""
       runSearch();
       searchInput.blur();
     }
+  });
+
+  // ---- 复制消息 id（按钮位于条目 / 工具卡右上角，按钮面只显示 ID）----
+  function legacyCopy(text) {
+    var area = document.createElement("textarea");
+    area.value = text;
+    area.setAttribute("readonly", "");
+    area.style.position = "fixed";
+    area.style.top = "-1000px";
+    area.style.opacity = "0";
+    document.body.appendChild(area);
+    area.select();
+    var ok = false;
+    try { ok = document.execCommand("copy"); } catch (err) { ok = false; }
+    document.body.removeChild(area);
+    return ok;
+  }
+
+  function copyText(text) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      return navigator.clipboard.writeText(text).catch(function () {
+        if (!legacyCopy(text)) throw new Error("copy failed");
+      });
+    }
+    return legacyCopy(text) ? Promise.resolve() : Promise.reject(new Error("copy failed"));
+  }
+
+  function flashCopy(btn, cls) {
+    btn.classList.remove("copied", "copy-failed");
+    btn.classList.add(cls);
+    btn.textContent = cls === "copied" ? "✓" : "✗";
+    if (btn._copyTimer) clearTimeout(btn._copyTimer);
+    btn._copyTimer = setTimeout(function () {
+      btn.classList.remove("copied", "copy-failed");
+      btn.textContent = "ID";
+    }, 1200);
+  }
+
+  Array.prototype.forEach.call(document.querySelectorAll(".copy-id"), function (btn) {
+    btn.addEventListener("click", function () {
+      var text = btn.getAttribute("data-copy") || "";
+      if (!text) return;
+      copyText(text).then(function () { flashCopy(btn, "copied"); },
+                          function () { flashCopy(btn, "copy-failed"); });
+    });
   });
 
   // ---- 侧边栏收起 / 展开 ----
@@ -389,6 +488,18 @@ JS = r"""
       requestAnimationFrame(updateActiveOutline);
     }
   }, { passive: true });
+
+  // ---- 大纲点击定位：目标消息高亮提示 ----
+  outlineTargets.forEach(function (pair) {
+    pair.link.addEventListener("click", function () {
+      pair.el.classList.remove("jump-highlight");
+      void pair.el.offsetWidth;  // 读取布局属性触发重排，重复点击同一条目时重新启动动画
+      pair.el.classList.add("jump-highlight");
+    });
+    pair.el.addEventListener("animationend", function () {
+      pair.el.classList.remove("jump-highlight");  // 动画结束后清除高亮类
+    });
+  });
 
   updateStatus();
   updateActiveOutline();

@@ -1,6 +1,6 @@
 """会话导出：把一份 Session 渲染为自包含单文件 HTML（``/export``，ADR-0018）。
 
-页面由 Python 侧预渲染静态 DOM（打开即见内容），内联一小段 JS 只做交互（折叠 / 搜索 / 过滤 / 大纲跳转）；
+页面由 Python 侧预渲染静态 DOM（打开即见内容），内联一小段 JS 只做交互（折叠 / 搜索 / 过滤 / 大纲跳转 / 消息 id 复制）；
 CSS / JS / 内容全部内联，无任何外部资源，可离线打开。消息里的不可信文本统一经 HTML 转义。
 
 展示口径：
@@ -73,6 +73,25 @@ class _Stats:
         if not self.first_ts:
             self.first_ts = timestamp
         self.last_ts = timestamp
+
+    def note_tool_result(self, failed: bool) -> None:
+        """记录一条工具结果：累计结果数，失败时同时累计失败数。
+
+        Args:
+            failed: 该工具结果是否为失败。
+        """
+        self.tool_results += 1
+        if failed:
+            self.tool_errors += 1
+
+
+@dataclass
+class _OutlineItem:
+    """大纲条目：锚点 id、角色、标签、工具是否失败（失败时标签以红色显示）。"""
+    target: str
+    role: str
+    label: str
+    error: bool = False
 
 
 def _flatten(text: Any) -> str:
@@ -209,6 +228,9 @@ def _render_collapsible(label_html: str, full_html: str, preview_html: str, line
                         css_class: str = "") -> str:
     """渲染可折叠的内容块：行数超过阈值时展示预览，全文放进 ``details.tool-output``。
 
+    展开 / 折叠开关（``summary``）初始文案为折叠态的 ``Show all N lines``，``data-hide`` 给出
+    展开态文案 ``Collapse``，由内联 JS 在 ``toggle`` 事件中切换。
+
     Args:
         label_html: 顶部标签 HTML（行数 / 字符数）。
         full_html: 全文 HTML（始终在 DOM 内）。
@@ -223,7 +245,8 @@ def _render_collapsible(label_html: str, full_html: str, preview_html: str, line
     if line_count <= TOOL_OUTPUT_COLLAPSE_LINES:
         return f'<div class="{classes}">{label_html}{full_html}</div>'
     return (f'<div class="{classes}">{label_html}{preview_html}'
-            f'<details class="tool-output"><summary>Show all {line_count} lines</summary>'
+            f'<details class="tool-output">'
+            f'<summary data-hide="Collapse">Show all {line_count} lines</summary>'
             f'{full_html}</details></div>')
 
 
@@ -298,6 +321,8 @@ def _render_tool_card(call_id: str, name: str, raw_args: str, args: Any, result:
     result_ts = result.timestamp if result is not None else ""
     if result_ts:
         head.append(f'<span class="ts">{_esc(result_ts)}</span>')
+    if result is not None:
+        head.append(_copy_button(result.id))  # 工具结果消息的 id 复制按钮
     body: list[str] = []
     # 参数完整文本是否已在摘要里：解析成功、单键、且压平没有改动内容 → 无需再放全文
     summary_complete = isinstance(args, dict) and len(args) == 1 and summary == raw_summary
@@ -346,8 +371,23 @@ def _render_user_content(message: Message) -> str:
     return render_markdown(content_text(content))
 
 
+def _copy_button(target_id: str) -> str:
+    """构造卡片右上角的 id 复制按钮（消息条目头部与工具卡头部共用）：按钮面只显示 ``ID``，点击复制完整 id。
+
+    Args:
+        target_id: 要复制的消息 id。
+
+    Returns:
+        HTML 片段；id 为空时返回空字符串。
+    """
+    if not target_id:
+        return ""
+    return (f'<button class="copy-id" data-copy="{_esc(target_id)}" '
+            f'title="Copy message id" aria-label="Copy message id">ID</button>')
+
+
 def _entry_head(role: str, message: Message) -> str:
-    """构造条目头部：角色标签 + 时间戳。
+    """构造条目头部：角色标签 + 时间戳 + 右上角 id 复制按钮。
 
     Args:
         role: 角色标签文本。
@@ -357,7 +397,8 @@ def _entry_head(role: str, message: Message) -> str:
         HTML 片段。
     """
     return (f'<div class="entry-head"><span class="role">{_esc(role)}</span>'
-            f'<span class="ts">{_esc(message.timestamp)}</span></div>')
+            f'<span class="ts">{_esc(message.timestamp)}</span>'
+            f'{_copy_button(message.id)}</div>')
 
 
 def _render_user_entry(message: Message) -> str:
@@ -384,7 +425,7 @@ def _render_user_entry(message: Message) -> str:
 
 
 def _render_assistant_entry(message: Message, results: dict[str, Message],
-                            stats: _Stats) -> tuple[str, list[tuple[str, str, str]]]:
+                            stats: _Stats) -> tuple[str, list[_OutlineItem]]:
     """渲染一条助手消息（思考块 + 正文 + usage + 工具卡），并回填统计与大纲条目。
 
     Args:
@@ -393,11 +434,15 @@ def _render_assistant_entry(message: Message, results: dict[str, Message],
         stats: 统计累加器（原地更新）。
 
     Returns:
-        (HTML 片段, 大纲条目列表)；大纲条目为 ``(锚点 id, 角色, 标签)``。
+        (HTML 片段, 大纲条目列表)。
     """
     message_id = message.id
     attr = _id_attr(message_id)
-    parts = [f'<article class="entry assistant"{attr}>{_entry_head("assistant", message)}']
+    tool_calls = [tool_call for tool_call in (message.tool_calls or [])
+                  if isinstance(tool_call, dict)]
+    # 带工具卡的条目单独标记：隐藏 Assistant 时保留工具卡（工具卡由 Tool 过滤控制）
+    entry_class = "entry assistant has-tools" if tool_calls else "entry assistant"
+    parts = [f'<article class="{entry_class}"{attr}>{_entry_head("assistant", message)}']
     reasoning = message.reasoning_content
     if reasoning:
         parts.append(f'<details class="thinking"><summary>Thinking · {len(reasoning):,} chars</summary>'
@@ -413,9 +458,7 @@ def _render_assistant_entry(message: Message, results: dict[str, Message],
     stats.peak_prompt = max(stats.peak_prompt, prompt)
     parts.append(f'<div class="usage">prompt {prompt:,} · completion {completion:,} · '
                  f'reasoning {reasoning_tokens:,} · total {total:,}</div>')
-    outline: list[tuple[str, str, str]] = []
-    tool_calls = [tool_call for tool_call in (message.tool_calls or [])
-                  if isinstance(tool_call, dict)]
+    outline: list[_OutlineItem] = []
     for tool_call in tool_calls:
         call_id = str(tool_call.get("id") or "")
         function = tool_call.get("function") if isinstance(tool_call.get("function"), dict) else {}
@@ -425,20 +468,19 @@ def _render_assistant_entry(message: Message, results: dict[str, Message],
             raw_args = "" if raw_args in (None, "") else json.dumps(raw_args, ensure_ascii=False)
         args = _parse_arguments(raw_args)  # 只解析一次：工具卡与大纲标签共用
         result = results.get(call_id) if call_id else None
+        failed = result is not None and _tool_error(result.content)
         if result is not None:
-            stats.tool_results += 1
-            if _tool_error(result.content):
-                stats.tool_errors += 1
+            stats.note_tool_result(failed)
         stats.tool_calls += 1
         stats.tools[name] += 1
         parts.append(_render_tool_card(call_id, name, raw_args, args, result))
         if call_id:
             label = _flatten(f"{name}: {_arg_summary(args, raw_args)}")
-            outline.append((f"tool-call-{call_id}", "tool", label))
+            outline.append(_OutlineItem(f"tool-call-{call_id}", "tool", label, failed))
     # 大纲里带工具调用的 assistant 由 [tool] 条目代表；没有工具调用的 assistant 补一条 [assistant]
     if message_id and not tool_calls:
         label = _flatten(content_text(message.content) or reasoning or "assistant")
-        outline.append((message_id, "assistant", label))
+        outline.append(_OutlineItem(message_id, "assistant", label))
     parts.append("</article>")
     return "\n".join(parts), outline
 
@@ -460,7 +502,7 @@ def _render_orphan_tool_entry(message: Message, target_id: str) -> str:
             f'{_render_tool_output(message.content)}</div></div></article>')
 
 
-def _render_messages(messages: list[Message]) -> tuple[str, _Stats, list[tuple[str, str, str]]]:
+def _render_messages(messages: list[Message]) -> tuple[str, _Stats, list[_OutlineItem]]:
     """把会话消息列表渲染为消息区 HTML，同时汇总统计与侧边栏大纲条目。
 
     Args:
@@ -481,7 +523,7 @@ def _render_messages(messages: list[Message]) -> tuple[str, _Stats, list[tuple[s
         for tool_call in (message.tool_calls or []) if isinstance(tool_call, dict)
     }
     entries: list[str] = []
-    outline: list[tuple[str, str, str]] = []
+    outline: list[_OutlineItem] = []
     for message in messages:
         stats.note_timestamp(message.timestamp)
         if message.role == "user":
@@ -489,9 +531,11 @@ def _render_messages(messages: list[Message]) -> tuple[str, _Stats, list[tuple[s
             entries.append(_render_user_entry(message))
             kind = _user_kind(message.content)
             if message.id and kind == "injected":
-                outline.append((message.id, "injection", _flatten(_injection_label(message.content))))
+                outline.append(_OutlineItem(message.id, "injection",
+                                            _flatten(_injection_label(message.content))))
             elif message.id and kind == "user":
-                outline.append((message.id, "user", _flatten(content_text(message.content))))
+                outline.append(_OutlineItem(message.id, "user",
+                                            _flatten(content_text(message.content))))
         elif message.role == "assistant":
             stats.assistant += 1
             entry_html, tool_outline = _render_assistant_entry(message, results, stats)
@@ -501,31 +545,32 @@ def _render_messages(messages: list[Message]) -> tuple[str, _Stats, list[tuple[s
             call_id = message.tool_call_id
             if call_id and call_id in paired_call_ids:
                 continue
-            stats.tool_results += 1
-            if _tool_error(message.content):
-                stats.tool_errors += 1
+            failed = _tool_error(message.content)
+            stats.note_tool_result(failed)
             # 有 call_id 的孤儿结果与配对工具卡共用同一锚点规则（tool-call-<id>）
             target_id = f"tool-call-{call_id}" if call_id else message.id
             entries.append(_render_orphan_tool_entry(message, target_id))
             if call_id:
-                outline.append((target_id, "tool", _flatten(f"tool result: {call_id}")))
+                outline.append(_OutlineItem(target_id, "tool",
+                                            _flatten(f"tool result: {call_id}"), failed))
     return "\n".join(entries), stats, outline
 
 
-def _render_outline(items: list[tuple[str, str, str]]) -> str:
-    """渲染侧边栏大纲（用户消息 + 工具调用条目）。
+def _render_outline(items: list[_OutlineItem]) -> str:
+    """渲染侧边栏大纲（用户消息 + 工具调用条目）；失败的工具条目标记 ``error``。
 
     Args:
-        items: ``(锚点 id, 角色, 标签)`` 列表。
+        items: 大纲条目列表。
 
     Returns:
         HTML 片段。
     """
     rows = []
-    for target, role, label in items:
-        rows.append(f'<a class="outline-item role-{_esc(role)}" href="#{_esc(target)}" '
-                    f'data-target="{_esc(target)}"><span class="role-tag">[{_esc(role)}]</span>'
-                    f'<span class="label">{_esc(label)}</span></a>')
+    for item in items:
+        classes = f"outline-item role-{_esc(item.role)}" + (" error" if item.error else "")
+        rows.append(f'<a class="{classes}" href="#{_esc(item.target)}" '
+                    f'data-target="{_esc(item.target)}"><span class="role-tag">[{_esc(item.role)}]</span>'
+                    f'<span class="label">{_esc(item.label)}</span></a>')
     return "\n".join(rows)
 
 
@@ -743,12 +788,12 @@ def _render_page(title: str, outline: str, header: str, system_section: str, too
   <button id="sidebar-toggle" title="Show/hide outline">☰</button>
   <input id="search" type="search" placeholder="Search (space-separated, AND)" autocomplete="off">
   <span class="sep"></span>
-  <button class="toggle" data-toggle="thinking" title="Hide/show thinking blocks">Hide thinking</button>
-  <button class="toggle" data-toggle="tools" title="Hide/show tool cards">Hide tools</button>
-  <button class="toggle" data-toggle="user-only" title="Only user messages">User only</button>
+  <button class="toggle active" data-role="assistant" title="Show/hide assistant messages">Assistant</button>
+  <button class="toggle active" data-role="tool" title="Show/hide tool messages">Tool</button>
+  <button class="toggle active" data-role="user" title="Show/hide user messages">User</button>
   <span class="sep"></span>
-  <button id="expand-thinking" title="Expand/collapse all thinking blocks">Thinking</button>
-  <button id="expand-tools" title="Expand/collapse all tool outputs">Tools</button>
+  <button id="expand-thinking" title="Expand/collapse all thinking blocks">Expand Thinking</button>
+  <button id="expand-tools" title="Expand/collapse all tool outputs">Expand Tools</button>
   <button id="expand-all" title="Expand/collapse all collapsed blocks">Expand all</button>
   <span id="status"></span>
 </div>

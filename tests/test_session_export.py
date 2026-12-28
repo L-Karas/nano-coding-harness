@@ -187,7 +187,32 @@ def test_page_layout_centers_content_and_sidebar_is_resizable():
     assert "MAX_SIDEBAR = 840" in html and "pointerdown" in html
     assert "localStorage" in html  # 宽度记忆（file:// 下不可用时静默忽略）
     assert "sidebar-open" not in html  # 无移动端抽屉分支（只有收起 / 展开）
-    assert "body.hide-tools .entry.tool{display:none}" in html  # 孤儿工具条目的外壳同样隐藏
+    assert "body.hide-tool .entry.tool{display:none}" in html  # 孤儿工具条目的外壳同样隐藏
+    assert "body.hide-user .entry.user{display:none}" in html
+    assert "body.hide-assistant .entry.assistant:not(.has-tools){display:none}" in html
+    assert "body.hide-assistant .entry.assistant.has-tools > :not(.tool-card){display:none}" in html
+    assert "entry.assistant:has(" not in html  # 过滤不依赖 :has()，助手条目的工具卡由 has-tools 类标记
+
+
+def test_toolbar_filters_and_expand_labels():
+    html = build_export(_session([_user("message-u1", "hi")], request_context=_context()))
+    assert "Hide thinking" not in html and "hide-thinking" not in html  # 已移除
+    assert "Hide tools" not in html and "User only" not in html
+    for role, label in (("assistant", "Assistant"), ("tool", "Tool"), ("user", "User")):
+        assert (f'<button class="toggle active" data-role="{role}" '
+                f'title="Show/hide {role} messages">{label}</button>') in html
+    assert 'id="expand-thinking" title="Expand/collapse all thinking blocks">Expand Thinking</button>' in html
+    assert 'id="expand-tools" title="Expand/collapse all tool outputs">Expand Tools</button>' in html
+    # 类型过滤可多选：三个按钮各自切换 body 上的 hide-<role> 类
+    assert 'body.classList.toggle("hide-" + btn.getAttribute("data-role"))' in html
+
+
+def test_outline_click_highlights_target():
+    html = build_export(_session([_user("message-u1", "hi")], request_context=_context()))
+    assert ".entry.jump-highlight,.tool-card.jump-highlight" in html
+    assert "@keyframes jump-highlight" in html
+    assert 'pair.el.classList.add("jump-highlight")' in html
+    assert 'pair.el.addEventListener("animationend"' in html  # 动画结束后清除高亮类
 
 
 # ---------- 消息条目 ----------
@@ -200,6 +225,22 @@ def test_thinking_collapsed_by_default():
     assert "想一想" in html  # 内容仍在 DOM，展开即可见
 
 
+def test_assistant_entry_marks_has_tools_class():
+    messages = [
+        _assistant("message-a1", "纯文本回答"),
+        _assistant("message-a2", "", tool_calls=[_tc("call-1", "terminal", '{"command": "ls"}')]),
+    ]
+    html = build_export(_session(messages, request_context=_context()))
+    assert '<article class="entry assistant" id="message-a1">' in html
+    # 带工具卡的助手条目单独标记，供隐藏 Assistant 时保留工具卡
+    assert '<article class="entry assistant has-tools" id="message-a2">' in html
+
+
+def test_status_counts_only_visible_entries():
+    html = build_export(_session([_user("message-u1", "hi")], request_context=_context()))
+    assert "el.offsetParent !== null && el.offsetHeight > 0" in html  # 空壳条目不计数
+
+
 def test_injected_user_message_marked_and_collapsed():
     injected = INJECTION_MESSAGES_TEMPLATE.format(content="<background>done</background>")
     html = build_export(_session([_user("message-u1", injected), _user("message-u2", "正常消息")],
@@ -210,6 +251,7 @@ def test_injected_user_message_marked_and_collapsed():
     assert 'href="#message-u2"' in outline and 'href="#message-u1"' in outline
     assert '<span class="role-tag">[injection]</span>' in outline
     assert "&lt;background&gt;done&lt;/background&gt;" in outline  # 标签取注入包裹内部的正文
+    assert ".outline-item.role-injection .role-tag{color:var(--orange)}" in html  # 注入标签为橙色
 
 
 def test_synthetic_user_message_marked_and_collapsed():
@@ -225,7 +267,7 @@ def test_outline_jump_reserves_space_for_sticky_toolbar():
     assert "scrollTop" not in html  # 大纲高亮不再自动滚动侧边栏（滚到底后不会跳回顶端）
 
 
-def test_no_copy_link_buttons_keep_jump_targets():
+def test_jump_targets_without_copy_link_button():
     messages = [
         _user("message-u1", "hi"),
         _assistant("message-a1", "", tool_calls=[_tc("call-1", "terminal", '{"command": "ls"}')]),
@@ -233,10 +275,68 @@ def test_no_copy_link_buttons_keep_jump_targets():
     ]
     html = build_export(_session(messages, request_context=_context()))
     assert 'class="anchor"' not in html and "data-anchor" not in html
-    assert "navigator.clipboard" not in html and "复制链接" not in html
+    assert "复制链接" not in html  # 旧的「复制定位链接」按钮不再存在
     # 定位能力保留：条目标识与大纲 href 仍可跳转
     assert 'id="message-u1"' in html and 'id="tool-call-call-1"' in html
     assert 'href="#message-u1"' in html and 'href="#tool-call-call-1"' in html
+
+
+# ---------- 消息 id 复制 ----------
+
+def test_every_message_entry_has_copy_id_button():
+    messages = [
+        _user("message-u1", "hi"),
+        _assistant("message-a1", "回复"),
+        _assistant("message-a2", "", tool_calls=[_tc("call-1", "terminal", '{"command": "ls"}')]),
+        _tool("message-t1", "call-1", "ok"),
+        _tool("message-t9", "call-9", "orphan output"),
+    ]
+    html = build_export(_session(messages, request_context=_context()))
+    for mid in ("message-u1", "message-a1", "message-a2", "message-t1", "message-t9"):
+        assert (f'<button class="copy-id" data-copy="{mid}" title="Copy message id" '
+                f'aria-label="Copy message id">ID</button>') in html
+    # 按钮在条目头部 / 工具卡头部（卡片右上角）内，按钮面只显示 ID，不展示完整 id
+    assert html.count('class="copy-id"') == 5  # 4 个条目 + 1 张工具卡（工具结果消息 message-t1）
+    head = html.split('<article class="entry user" id="message-u1">')[1].split("</article>")[0]
+    head = head.split('<div class="entry-head">')[1].split("</div>")[0]
+    assert 'class="copy-id" data-copy="message-u1"' in head
+    assert ">ID</button>" in head
+    assert "message-u1" not in head.split('data-copy="message-u1"')[1]  # 不把完整 id 当作可见文本
+    # 工具卡：复制按钮在 tool-head 末尾（卡片右上角），复制的是工具结果消息 id
+    card_head = html.split('<div class="tool-head">')[1].split("</div>")[0]
+    assert card_head.rstrip().endswith('data-copy="message-t1" title="Copy message id" '
+                                       'aria-label="Copy message id">ID</button>')
+
+
+def test_tool_card_without_result_has_no_copy_id_button():
+    messages = [_assistant("message-a1", "", tool_calls=[_tc("call-1", "terminal", '{"command": "x"}')])]
+    html = build_export(_session(messages, request_context=_context()))
+    card = html.split('<div class="tool-card ok"')[1].split("</article>")[0]
+    assert 'class="copy-id"' not in card  # 无工具结果消息 → 无 id 可复制
+    assert '<div class="tool-pending">(no result recorded)</div>' in card
+
+
+def test_copy_id_button_skipped_without_message_id():
+    message = Message(role="user", id="", content="无 id", timestamp=TS)
+    html = build_export(_session([message], request_context=_context()))
+    assert 'class="copy-id"' not in html
+    assert "Copy message id" not in html
+
+
+def test_copy_id_script_and_feedback_styles():
+    html = build_export(_session([_user("message-u1", "hi")], request_context=_context()))
+    assert "navigator.clipboard" in html  # 优先 Clipboard API
+    assert "execCommand" in html  # file:// 下剪贴板 API 不可用时的回退
+    assert 'btn.getAttribute("data-copy")' in html
+    assert 'btn.textContent = cls === "copied" ? "✓" : "✗";' in html  # 按钮面反馈成功 / 失败
+    assert 'btn.textContent = "ID";' in html  # 反馈结束后恢复 ID
+
+
+def test_copy_button_text_is_not_searchable():
+    html = build_export(_session([_user("message-u1", "hi")], request_context=_context()))
+    assert "var haystack = entryText(entry);" in html  # 检索串排除按钮文案
+    assert 'tag === "SCRIPT" || tag === "STYLE" || tag === "BUTTON"' in html
+    assert '|| tag === "BUTTON"' in html  # 搜索高亮不进入按钮内部
 
 
 def test_user_image_content_embedded():
@@ -306,6 +406,19 @@ def test_long_tool_output_collapsed_with_full_text_in_dom():
     assert "line-25" in full
 
 
+def test_show_all_toggle_swaps_text_on_open():
+    body = "\n".join(f"line-{i}" for i in range(1, 26))  # 25 行 > 20 行阈值
+    messages = [_assistant("message-a1", "", tool_calls=[_tc("call-1", "terminal", '{"command": "seq"}')]),
+                _tool("message-t1", "call-1", body)]
+    html = build_export(_session(messages, request_context=_context()))
+    # 初始文本即折叠态文案，展开态文案由 data-hide 给出
+    assert '<summary data-hide="Collapse">Show all 25 lines</summary>' in html
+    assert "var showText = summary.textContent;" in html
+    assert "summary.textContent = detail.open ? hideText : showText;" in html
+    assert 'detail.addEventListener("toggle"' in html
+    assert "scheduleSearchRefresh();" in html  # 改写文案后保持搜索高亮一致
+
+
 def test_short_tool_output_not_collapsed():
     body = "\n".join(f"l{i}" for i in range(20))  # 恰好 20 行 = 阈值，不折叠
     messages = [_assistant("message-a1", "", tool_calls=[_tc("call-1", "terminal", '{"command": "x"}')]),
@@ -360,7 +473,8 @@ def test_long_diff_collapsed_with_preview_and_full_text():
     html = build_export(_session(messages, request_context=_context()))
     assert "Diff · 25 lines" in html
     assert '<pre class="diff diff-preview">' in html
-    assert '<details class="tool-output"><summary>Show all 25 lines</summary>' in html
+    assert ('<details class="tool-output">'
+            '<summary data-hide="Collapse">Show all 25 lines</summary>') in html
     preview = html.split('<pre class="diff diff-preview">')[1].split("</pre>")[0]
     assert "added line 10" in preview and "added line 11" not in preview
     assert "25 lines total, collapsed" in preview
@@ -410,6 +524,31 @@ def test_outline_marks_assistant_without_tool_calls():
     assert "纯文本回答，没有工具调用" in outline
     assert 'href="#message-a2"' not in outline  # 带工具调用的 assistant 由 [tool] 条目代表
     assert 'href="#tool-call-call-1"' in outline
+    assert 'class="outline-item role-tool" href="#tool-call-call-1"' in outline  # 成功：无 error 类
+
+
+def test_outline_marks_failed_tool_entry_red():
+    messages = [
+        _assistant("message-a1", "", tool_calls=[
+            _tc("call-1", "terminal", '{"command": "ok"}'),
+            _tc("call-2", "terminal", '{"command": "boom"}'),
+        ]),
+        _tool("message-t1", "call-1", "fine"),
+        _tool("message-t2", "call-2", "[Tool Error]: boom"),
+    ]
+    html = build_export(_session(messages, request_context=_context()))
+    outline = _outline(html)
+    assert 'class="outline-item role-tool" href="#tool-call-call-1"' in outline
+    assert 'class="outline-item role-tool error" href="#tool-call-call-2"' in outline
+    assert '<span class="role-tag">[tool]</span>' in outline  # 标签文本不变，只加 error 类
+    assert ".outline-item.role-tool.error .role-tag{color:var(--red)}" in html
+
+
+def test_outline_orphan_failed_tool_entry_marked():
+    html = build_export(_session([_tool("message-t9", "call-9", "[Tool Error]: boom")],
+                                 request_context=_context()))
+    outline = _outline(html)
+    assert 'class="outline-item role-tool error" href="#tool-call-call-9"' in outline
 
 
 # ---------- 请求上下文记录 / 回退重建 ----------
