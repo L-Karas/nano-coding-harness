@@ -31,14 +31,13 @@ _ENTRIES: dict[str, "_LoadedExtension"] = {}
 class _LoadedExtension:
     """一个已扫描扩展的内存记录：派发开关与 /extensions 展示都由它派生。
 
-    enabled 是清单声明 / 启停写盘后的启用状态，None 表示清单不可用（缺失 / 非法）；
-    error 非空表示清单非法或加载 / 注册失败（events 为空、不参与派发）；
-    description 是加载时清单里声明的描述，启停不改写它。
+    enabled 是清单声明 / 启停写盘后的启用状态；error 非空表示清单非法或加载 / 注册失败
+    （events 为空、不参与派发）；description 是加载时清单里声明的描述，启停不改写它。
     """
 
     folder: Path
     description: str
-    enabled: bool | None = None
+    enabled: bool = False
     error: str = ""
     events: tuple[str, ...] = ()
 
@@ -53,7 +52,7 @@ class _ManifestState(NamedTuple):
 
 
 def _publish(name: str, entry: _LoadedExtension) -> None:
-    """把内存记录投影到 registry：展示状态与失败文案只在这里拼装。
+    """把内存记录投影到 registry：启用状态与失败标记只在这里拼装。
 
     Args:
         name: 扩展目录名。
@@ -62,27 +61,11 @@ def _publish(name: str, entry: _LoadedExtension) -> None:
     registry.record(
         name,
         "user",
-        enabled=entry.enabled is True and not entry.error,
-        detail=_detail(entry.error, entry.enabled),
+        enabled=entry.enabled and not entry.error,
         events=entry.events,
         description=entry.description,
         error=bool(entry.error),
     )
-
-
-def _detail(error: str, enabled: bool | None) -> str:
-    """失败文案：清单声明禁用时同时保留用户关闭状态；无失败时为空串。
-
-    Args:
-        error: 失败原因；空串表示加载成功。
-        enabled: 启用状态；None 表示清单不可用。
-
-    Returns:
-        展示文案。
-    """
-    if not error:
-        return ""
-    return f"disabled · {error}" if enabled is False else error
 
 
 @dataclass(frozen=True)

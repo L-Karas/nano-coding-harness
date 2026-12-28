@@ -53,7 +53,7 @@ def test_disabled_extension_registers_but_dispatch_is_skipped(tmp_path):
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("demo", "user", False, "", ("before_llm",)),
+        ExtensionInfo("demo", "user", False, ("before_llm",)),
     ]
     assert len(dispatcher.describe_handlers("before_llm")) == 1
     assert dispatcher.is_module_enabled(_MODULE) is False
@@ -79,8 +79,7 @@ def test_toggle_off_writes_manifest_and_suppresses_dispatch(tmp_path):
         "nested": {"x": 1},
     }
     entry = list_extensions()[0]
-    assert (entry.enabled, entry.detail, entry.events) == (
-        False, "", ("before_llm",))
+    assert (entry.enabled, entry.events) == (False, ("before_llm",))
     assert dispatcher.is_module_enabled(_MODULE) is False
     assert _dispatch_llm().messages == []
     assert list(folder.glob(".*.tmp")) == [], "原子写不应留下临时文件"
@@ -95,7 +94,7 @@ def test_toggle_on_restores_dispatch_without_duplicate_registration(tmp_path):
     assert (result.ok, result.message) == (True, "Enabled extension 'demo'")
     assert result.warning is False
     assert list_extensions()[0] == ExtensionInfo(
-        "demo", "user", True, "", ("before_llm",))
+        "demo", "user", True, ("before_llm",))
     assert len(dispatcher.describe_handlers("before_llm")) == 1, "启停不应重复注册回调"
     assert _dispatch_llm().messages == [{"role": "user", "content": "hit"}]
 
@@ -108,7 +107,7 @@ def test_toggle_load_failed_extension_updates_config_only(tmp_path):
     )
     load_extensions(tmp_path)
     assert list_extensions() == [
-        ExtensionInfo("demo", "user", False, "disabled · load failed", (), error=True),
+        ExtensionInfo("demo", "user", False, (), error=True),
     ]
 
     result = toggle_extension("demo")
@@ -118,14 +117,14 @@ def test_toggle_load_failed_extension_updates_config_only(tmp_path):
     assert "still fails to load" in result.message
     assert json.loads((folder / "extension.json").read_text(encoding="utf-8"))["enabled"] is True
     assert list_extensions() == [
-        ExtensionInfo("demo", "user", False, "load failed", (), error=True),
+        ExtensionInfo("demo", "user", False, (), error=True),
     ]
     assert _dispatch_llm().messages == []
 
     result = toggle_extension("demo")
     assert result.ok is True
     assert result.warning is False
-    assert list_extensions()[0].detail == "disabled · load failed"
+    assert list_extensions()[0].status == "error"
 
 
 def test_toggle_missing_or_invalid_manifest_is_rejected(tmp_path):

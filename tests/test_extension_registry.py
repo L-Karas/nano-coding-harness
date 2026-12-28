@@ -23,10 +23,10 @@ def test_list_puts_builtins_first_then_users_by_name():
     _record_builtins_and_users()
 
     assert list_extensions() == [
-        ExtensionInfo("observers", "builtin", True, "", ("before_tool",)),
-        ExtensionInfo("permission", "builtin", True, "", ("before_tool",)),
-        ExtensionInfo("alpha", "user", False, "", ()),
-        ExtensionInfo("zeta", "user", True, "", ("before_llm",)),
+        ExtensionInfo("observers", "builtin", True, ("before_tool",)),
+        ExtensionInfo("permission", "builtin", True, ("before_tool",)),
+        ExtensionInfo("alpha", "user", False, ()),
+        ExtensionInfo("zeta", "user", True, ("before_llm",)),
     ]
 
 
@@ -42,7 +42,7 @@ def test_same_origin_and_name_replaces_in_place():
     registry.record("demo", "user", enabled=True, events=["before_llm"])
 
     assert list_extensions() == [
-        ExtensionInfo("demo", "user", True, "", ("before_llm",)),
+        ExtensionInfo("demo", "user", True, ("before_llm",)),
     ]
 
 
@@ -57,18 +57,18 @@ def test_description_is_stored_and_replaced_in_place():
 def test_same_name_keeps_user_and_builtin_separate():
     registry.record("permission", "user", enabled=True)
     registry.record("permission", "builtin", enabled=True)
-    registry.record("permission", "user", enabled=False, detail="load failed")
+    registry.record("permission", "user", enabled=False)
 
-    assert [(e.origin, e.enabled, e.detail) for e in list_extensions()] == [
-        ("builtin", True, ""),
-        ("user", False, "load failed"),
+    assert [(e.origin, e.enabled) for e in list_extensions()] == [
+        ("builtin", True),
+        ("user", False),
     ]
 
 
 def test_status_classifies_enabled_disabled_and_error():
     registry.record("on", "user", enabled=True)
     registry.record("off", "user", enabled=False)
-    registry.record("broken", "user", enabled=False, detail="load failed", error=True)
+    registry.record("broken", "user", enabled=False, error=True)
 
     assert [(entry.name, entry.status) for entry in list_extensions()] == [
         ("broken", "error"),

@@ -16,7 +16,7 @@ async def run(app, pilot) -> None:
     original = list_extensions()
     registry.reset()
     registry.record("smoke-builtin", "builtin", enabled=True, events=["before_tool"])
-    registry.record("smoke-missing", "user", enabled=False, detail="missing extension.json", error=True)
+    registry.record("smoke-missing", "user", enabled=False, error=True)
     registry.record("smoke-off", "user", enabled=False,
                     events=["before_tool"], description="Smoke disabled extension")
     registry.record("smoke-on", "user", enabled=True, events=["before_llm", "after_tool"],
@@ -111,5 +111,5 @@ async def run(app, pilot) -> None:
         registry.reset()
         for entry in original:
             registry.record(entry.name, entry.origin, enabled=entry.enabled,
-                            detail=entry.detail, events=entry.events,
+                            events=entry.events,
                             description=entry.description, error=entry.error)

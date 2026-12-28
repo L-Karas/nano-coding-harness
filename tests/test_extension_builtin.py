@@ -65,8 +65,8 @@ def test_builtins_are_recorded_with_origin_and_events():
     register_builtin_extensions(rules=Rules())
 
     assert list_extensions() == [
-        ExtensionInfo("observers", "builtin", True, "", ("before_tool",)),
-        ExtensionInfo("permission", "builtin", True, "", ("before_tool",)),
+        ExtensionInfo("observers", "builtin", True, ("before_tool",)),
+        ExtensionInfo("permission", "builtin", True, ("before_tool",)),
     ]
 
 

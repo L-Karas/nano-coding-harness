@@ -174,7 +174,7 @@ def register(api):
 - `tool_execute` **只有调用 `ctx.handle(result, is_error=False)` 才算接管**（`handled` 置真）；只写 `ctx.result` 不算接管，内置执行照常发生。`handled` 只读，直接赋值 / 删除会抛 `AttributeError`。`tctx` 是只读运行上下文（取消信号 / cwd / agent 身份）。
 - `tool_execute` 的 `args` / `tctx` 与执行层共享引用：按只读契约使用，原地修改不属于支持接口。需要改写参数请在 `before_tool` 做；`tool_execute` 只通过 `handle()` 接管结果。
 - `before_tool` 的 `cwd` 只读，是本次调用的工作目录：权限门按它判定路径越界；子代理的 `working_directory` 由此生效（见 [`permissions.md`](permissions.md)）。
-- `finish_reason`、`usage`、`tool_name`、`is_error` 等调用方事实为只读：尝试赋值 / 删除会抛 `AttributeError`；上下文使用 `slots`，也不能动态添加字段（例如用 `ctx.aborted` 跳过 `before_tool` 的权限门）。`aborted` / `handled` 同样只能通过 `abort()` / `handle()` 修改。
+- `finish_reason`、`usage`、`tool_name`、`is_error` 等调用方事实为只读：尝试赋值 / 删除会抛 `AttributeError`；上下文使用 `slots`，也不能动态添加字段（例如用 `ctx.aborted` 跳过 `before_tool` 的权限门）；所有字段（含可写字段）均不可删除。`aborted` / `handled` 同样只能通过 `abort()` / `handle()` 修改。
 
 ### 3.3 事件触发时机
 

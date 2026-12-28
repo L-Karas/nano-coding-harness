@@ -19,14 +19,14 @@ def _extensions():
     registry.reset()
     registry.record("observers", "builtin", enabled=True, events=["before_tool"])
     registry.record("permission", "builtin", enabled=True, events=["before_tool"])
-    registry.record("alpha", "user", enabled=False, detail="invalid extension.json", error=True)
+    registry.record("alpha", "user", enabled=False, error=True)
     registry.record("zeta", "user", enabled=True, events=["before_llm", "after_tool"],
                     description="Zeta extension")
     yield
     registry.reset()
     for entry in original:
         registry.record(entry.name, entry.origin, enabled=entry.enabled,
-                        detail=entry.detail, events=entry.events,
+                        events=entry.events,
                         description=entry.description, error=entry.error)
 
 
@@ -274,7 +274,7 @@ def test_ctrl_e_failure_shows_error_toast(monkeypatch):
 
 
 def test_ctrl_e_enable_load_failed_shows_warning(monkeypatch):
-    registry.record("broken", "user", enabled=False, detail="disabled · load failed", error=True)
+    registry.record("broken", "user", enabled=False, error=True)
     monkeypatch.setattr(
         extensions_screen, "toggle_extension",
         lambda name: ToggleResult(

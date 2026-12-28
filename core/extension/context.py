@@ -144,7 +144,7 @@ class Ballot:
 
 
 class _Context:
-    """上下文基类：只读字段初始化后不可再赋值；slots 阻止外来字段。"""
+    """上下文基类：只读字段初始化后不可再赋值；字段不可删除；slots 阻止外来字段。"""
 
     __slots__ = ()
     _READ_ONLY: ClassVar[frozenset[str]] = frozenset()
@@ -164,17 +164,15 @@ class _Context:
         object.__setattr__(self, name, value)
 
     def __delattr__(self, name: str) -> None:
-        """删除字段；只读字段禁止删除。
+        """拒绝删除任何字段，保证上下文字段集合在构造后固定。
 
         Args:
             name: 字段名。
 
         Raises:
-            AttributeError: 尝试删除只读字段。
+            AttributeError: 任何字段删除都抛错。
         """
-        if name in type(self)._READ_ONLY:
-            raise AttributeError(f"{type(self).__name__}.{name} is read-only")
-        object.__delattr__(self, name)
+        raise AttributeError(f"{type(self).__name__}.{name} cannot be deleted")
 
 
 @dataclass(slots=True)

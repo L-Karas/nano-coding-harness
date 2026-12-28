@@ -156,7 +156,7 @@ def test_enabled_extension_recorded_with_events(tmp_path):
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("demo", "user", True, "", ("before_llm",)),
+        ExtensionInfo("demo", "user", True, ("before_llm",)),
     ]
 
 
@@ -166,7 +166,7 @@ def test_description_is_recorded_and_whitespace_collapsed(tmp_path):
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("demo", "user", True, "", ("before_llm",), "Marks things"),
+        ExtensionInfo("demo", "user", True, ("before_llm",), "Marks things"),
     ]
 
 
@@ -176,25 +176,24 @@ def test_disabled_extension_keeps_description(tmp_path):
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("off", "user", False, "", ("before_llm",),
-                      "Shown while disabled"),
+        ExtensionInfo("off", "user", False, ("before_llm",), "Shown while disabled"),
     ]
 
 
 @pytest.mark.parametrize(
-    ("body", "detail"),
+    "body",
     [
-        ("X = 1\n", "missing register(api)"),
-        ("def register(api):\n    raise RuntimeError('boom')\n", "load failed"),
+        "X = 1\n",
+        "def register(api):\n    raise RuntimeError('boom')\n",
     ],
 )
-def test_load_failure_keeps_description(tmp_path, body, detail):
+def test_load_failure_keeps_description(tmp_path, body):
     _make_extension(tmp_path, "broken", body, description="Broken but described")
     load_extensions(tmp_path)
 
     entry = list_extensions()[0]
-    assert (entry.enabled, entry.detail, entry.description) == (
-        False, detail, "Broken but described")
+    assert (entry.enabled, entry.error, entry.description) == (
+        False, True, "Broken but described")
 
 
 @pytest.mark.parametrize("value", [None, "", "   \n\t", 123, True, [], {}])
@@ -212,7 +211,7 @@ def test_disabled_extension_recorded_as_loaded_but_disabled(tmp_path):
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("off", "user", False, "", ("before_llm",)),
+        ExtensionInfo("off", "user", False, ("before_llm",)),
     ]
 
 
@@ -224,10 +223,10 @@ def test_missing_and_invalid_manifest_recorded(tmp_path):
     (not_object / "extension.json").write_text("[]", encoding="utf-8")
     load_extensions(tmp_path)
 
-    assert [(e.name, e.enabled, e.detail) for e in list_extensions()] == [
-        ("bad", False, "invalid extension.json"),
-        ("missing", False, "missing extension.json"),
-        ("not_object", False, "invalid extension.json"),
+    assert [(e.name, e.enabled, e.status) for e in list_extensions()] == [
+        ("bad", False, "error"),
+        ("missing", False, "error"),
+        ("not_object", False, "error"),
     ]
     assert all(e.description == "" for e in list_extensions())
 
@@ -237,7 +236,7 @@ def test_missing_register_recorded(tmp_path):
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("no_register", "user", False, "missing register(api)", (), error=True),
+        ExtensionInfo("no_register", "user", False, (), error=True),
     ]
 
 
@@ -247,23 +246,23 @@ def test_register_failure_recorded_as_load_failed(tmp_path):
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("half", "user", False, "load failed", (), error=True),
+        ExtensionInfo("half", "user", False, (), error=True),
     ]
 
 
 @pytest.mark.parametrize(
-    ("body", "reason"),
+    "body",
     [
-        ("X = 1\n", "missing register(api)"),
-        ("def register(api):\n    raise RuntimeError('boom')\n", "load failed"),
+        "X = 1\n",
+        "def register(api):\n    raise RuntimeError('boom')\n",
     ],
 )
-def test_disabled_load_failure_records_combined_detail(tmp_path, body, reason):
+def test_disabled_load_failure_recorded_as_error(tmp_path, body):
     _make_extension(tmp_path, "broken", body, enabled=False)
     load_extensions(tmp_path)
 
     assert list_extensions() == [
-        ExtensionInfo("broken", "user", False, f"disabled · {reason}", (), error=True),
+        ExtensionInfo("broken", "user", False, (), error=True),
     ]
 
 
@@ -303,7 +302,7 @@ def test_async_register_is_rejected(tmp_path):
 
     assert _count("before_llm") == 0
     assert list_extensions() == [
-        ExtensionInfo("async_ext", "user", False, "load failed", (), error=True),
+        ExtensionInfo("async_ext", "user", False, (), error=True),
     ]
 
 

@@ -1,16 +1,11 @@
 """扩展登记表：记录启动时扫描 / 注册到的扩展及其来源与加载状态。
 
-loader 登记外部扩展（含未启用原因），builtin 注册入口登记内置扩展；TUI 的 /extensions
+loader 登记外部扩展，builtin 注册入口登记内置扩展；TUI 的 /extensions
 只读这张表，不重新解析清单；Ctrl+E 启停由 loader 改写 extension.json 后再回写登记。
 进程内单例，reset() 供测试隔离与 reset_extensions() 使用。
 """
 from dataclasses import dataclass
 from typing import Iterable, Literal
-
-from core.shared.logger import get_logger
-
-# 显式名：__name__ 取末段会得到 "registry"，与 core/client/registry.py 共用 registry.log
-_LOGGER = get_logger("extension_registry")
 
 Origin = Literal["user", "builtin"]
 ExtensionStatus = Literal["enabled", "disabled", "error"]
@@ -21,13 +16,12 @@ class ExtensionInfo:
     """一条扩展登记：user = .nano-harness/extensions 下的文件夹；builtin = 内置模块。
 
     enabled 是有效使用状态：清单 enabled 为 true 且加载成功才为 True；禁用但加载成功的
-    扩展仍保留 events，供 /extensions 展示 hooks。error 标记加载 / 注册失败；detail 只是
-    失败或组合展示文案，不再承担状态判定。description 为清单里的可选展示描述（空 = 不显示）。"""
+    扩展仍保留 events，供 /extensions 展示 hooks。error 标记加载 / 注册失败；description 为
+    清单里的可选展示描述（空 = 不显示）。"""
 
     name: str
     origin: Origin
     enabled: bool
-    detail: str = ""
     events: tuple[str, ...] = ()
     description: str = ""
     error: bool = False
@@ -53,7 +47,6 @@ def record(
         origin: Origin,
         *,
         enabled: bool,
-        detail: str = "",
         events: Iterable[str] = (),
         description: str = "",
         error: bool = False,
@@ -64,7 +57,6 @@ def record(
         name: 扩展名。
         origin: 来源（user / builtin）。
         enabled: 当前是否参与派发。
-        detail: 失败或组合展示文案。
         events: 已注册的事件名。
         description: 清单里的可选展示描述。
         error: 是否加载 / 注册失败。
@@ -73,7 +65,6 @@ def record(
         name=name,
         origin=origin,
         enabled=enabled,
-        detail=detail,
         events=_unique_events(events),
         description=description,
         error=error,

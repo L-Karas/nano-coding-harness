@@ -451,11 +451,21 @@ def test_stale_votes_dropped_before_each_gate_handler():
     assert seen == [[]], "前一个 gate 回调改写参数后，后一个 gate 不应看到旧票"
 
 
-def test_deleted_writable_field_does_not_break_normalize():
+def test_deleting_writable_field_is_rejected_and_dispatch_continues(monkeypatch):
+    logger = MagicMock()
+    monkeypatch.setattr(dispatcher, "_LOGGER", logger)
+
     def delete_result(ctx):
         del ctx.result
 
     dispatcher.add("after_tool", delete_result, "ext_a")
     ctx = AfterToolContext(tool_name="terminal", args={}, result="out")
     _run("after_tool", ctx)
-    assert not hasattr(ctx, "result")
+    assert ctx.result == "out"
+    assert logger.exception.called
+
+
+def test_fail_closed_outside_before_tool_is_rejected():
+    with pytest.raises(ValueError, match="fail_closed 仅支持 before_tool"):
+        dispatcher.add("after_tool", lambda ctx: None, "builtin:test",
+                       fail_closed=True, builtin=True)

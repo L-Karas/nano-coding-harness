@@ -42,7 +42,8 @@ def validate_registration(
         builtin: 是否为内置扩展注册。
 
     Raises:
-        ValueError: 事件名 / 阶段非法，或外部扩展尝试使用内置能力。
+        ValueError: 事件名 / 阶段非法，外部扩展尝试使用内置能力，或 fail_closed 用于
+            before_tool 之外的事件。
         TypeError: 回调不可调用。
     """
     if event not in EVENTS:
@@ -53,3 +54,5 @@ def validate_registration(
         raise ValueError(f"未知扩展阶段: {stage!r}（可用: {', '.join(STAGES)}）")
     if not builtin and (stage != "user" or fail_closed):
         raise ValueError("仅内置扩展可以注册非 user 阶段或声明 fail_closed")
+    if fail_closed and event != "before_tool":
+        raise ValueError(f"fail_closed 仅支持 before_tool，收到: {event!r}")

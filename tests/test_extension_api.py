@@ -98,11 +98,17 @@ def test_before_tool_facts_are_read_only():
         ctx.blocked = True
     with pytest.raises(AttributeError, match="read-only"):
         ctx.block_reason = "forged"
-    with pytest.raises(AttributeError, match="read-only"):
+    with pytest.raises(AttributeError, match="cannot be deleted"):
         del ctx.tool_name
-    with pytest.raises(AttributeError, match="read-only"):
+    with pytest.raises(AttributeError, match="cannot be deleted"):
         del ctx.blocked
     assert (ctx.tool_name, ctx.blocked, ctx.block_reason) == ("terminal", False, "")
+
+
+def test_writable_fields_cannot_be_deleted():
+    tool = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
+    with pytest.raises(AttributeError, match="cannot be deleted"):
+        del tool.args
 
 
 def test_contexts_reject_foreign_attributes():
@@ -158,7 +164,7 @@ def test_other_context_facts_are_read_only():
     before_llm = BeforeLLMContext(messages=[], tools=[], max_tokens=1)
     with pytest.raises(AttributeError, match="read-only"):
         before_llm.aborted = True
-    with pytest.raises(AttributeError, match="read-only"):
+    with pytest.raises(AttributeError, match="cannot be deleted"):
         del before_llm.aborted
     before_llm.abort("policy")
     assert before_llm.aborted is True
@@ -174,7 +180,7 @@ def test_other_context_facts_are_read_only():
         execute.tctx = None
     with pytest.raises(AttributeError, match="read-only"):
         execute.handled = True
-    with pytest.raises(AttributeError, match="read-only"):
+    with pytest.raises(AttributeError, match="cannot be deleted"):
         del execute.handled
     execute.handle("done")
     assert execute.handled is True

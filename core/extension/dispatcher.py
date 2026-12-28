@@ -4,13 +4,12 @@ import inspect
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from core.extension.context import Ballot
+from core.extension.context import BeforeToolContext
 from core.extension.events import EventSpec, spec_for
 from core.extension.protocol import Registration, STAGE_ORDER, validate_registration
 from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
-_MISSING = object()
 
 
 @dataclass
@@ -171,7 +170,7 @@ def reset() -> None:
 
 async def dispatch(event: str, ctx: object, *, include_external: bool = True) -> None:
     """按 user → observer → gate 顺序调用事件回调，原地修改 ctx；普通回调异常只影响自身，
-    fail_closed 回调在可拦截事件上抛错时会置 blocked 并短路后续回调。
+    fail_closed 回调（仅 before_tool）抛错时置 blocked 并短路后续回调。
 
     被禁用模块的回调不参与派发；禁用集合只记录外部扩展的模块名（`nano_extension_` 前缀），
     内置模块始终参与派发。
@@ -202,7 +201,7 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
             # 每个 gate 回调前都作废旧票：前一个 gate 回调也可能改写参数。
             _drop_stale_decisions(ctx)
 
-        before = _decision_count(ctx, spec)
+        before = _decision_count(ctx) if spec.decisions else 0
         before_args = copy.copy(getattr(ctx, "args", None))
         try:
             result = handler.callback(ctx)
@@ -212,19 +211,21 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
             _LOGGER.exception(
                 f"[Extension] {handler.module_name}:{_callback_name(handler.callback)} failed at {event}")
             # 异常 = 该回调弃权：回滚本次调用新登记的票，不能让崩溃回调的半票进入裁决。
-            _rollback_decisions(ctx, spec, before)
-            if handler.fail_closed and spec.stop_field == "blocked":
+            if spec.decisions:
+                _rollback_decisions(ctx, before)
+            if handler.fail_closed:
                 _LOGGER.error(f"[Extension Dispatch] fail-closed block event={event} "
                               f"handler={handler.module_name}:{_callback_name(handler.callback)} "
                               f"exc={type(exc).__name__}")
                 ctx._set_blocked(f"Permission check failed: {type(exc).__name__}")
                 break
             continue
-        _commit_decisions(ctx, spec, handler.module_name, before)
+        if spec.decisions:
+            _commit_decisions(ctx, handler.module_name, before)
         _LOGGER.debug(
             f"[Extension Dispatch] ok event={event} "
             f"handler={handler.module_name}:{_callback_name(handler.callback)} "
-            f"decisions_added={_decision_count(ctx, spec) - before} "
+            f"decisions_added={_decision_count(ctx) - before if spec.decisions else 0} "
             f"args_changed={getattr(ctx, 'args', None) != before_args}")
         if spec.stop_field and getattr(ctx, spec.stop_field, False):
             _LOGGER.info(f"[Extension Dispatch] short-circuit event={event} "
@@ -249,55 +250,41 @@ def _callback_name(callback: Callable) -> str:
     return getattr(callback, "__name__", str(callback))
 
 
-def _decision_count(ctx: object, spec: EventSpec) -> int:
-    """返回当前决定票数量；非票箱上下文视作 0。
+def _decision_count(ctx: BeforeToolContext) -> int:
+    """返回当前决定票数量。
 
     Args:
-        ctx: 事件上下文。
-        spec: 当前事件规格。
+        ctx: before_tool 事件上下文。
 
     Returns:
-        当前票数；该事件不收集决定票时为 0。
+        当前票数。
     """
-    if not spec.decisions:
-        return 0
-    decisions = getattr(ctx, "decisions", None)
-    return len(decisions) if isinstance(decisions, Ballot) else 0
+    return len(ctx.decisions)
 
 
-def _rollback_decisions(ctx: object, spec: EventSpec, before: int) -> None:
+def _rollback_decisions(ctx: BeforeToolContext, before: int) -> None:
     """丢弃一次失败回调新增的票。
 
     Args:
-        ctx: 事件上下文。
-        spec: 当前事件规格。
+        ctx: before_tool 事件上下文。
         before: 回调开始前的票数。
     """
-    if not spec.decisions:
-        return
-    decisions = getattr(ctx, "decisions", None)
-    if isinstance(decisions, Ballot):
-        decisions.rollback_from(before)
+    ctx.decisions.rollback_from(before)
 
 
-def _commit_decisions(ctx: object, spec: EventSpec, module_name: str, before: int) -> None:
+def _commit_decisions(ctx: BeforeToolContext, module_name: str, before: int) -> None:
     """把本次回调新增的票归一：只保留最后一条，并记录来源与参数快照。
 
     Args:
-        ctx: 事件上下文。
-        spec: 当前事件规格。
+        ctx: before_tool 事件上下文。
         module_name: 回调来源模块名。
         before: 回调开始前的票数。
     """
-    if not spec.decisions:
-        return
-    decisions = getattr(ctx, "decisions", None)
-    if not isinstance(decisions, Ballot):
-        return
+    decisions = ctx.decisions
     if len(decisions) <= before:
         return
     try:
-        args_snapshot = copy.deepcopy(getattr(ctx, "args", None))
+        args_snapshot = copy.deepcopy(ctx.args)
     except Exception:
         _LOGGER.exception(
             f"[Extension Ballot] decision args snapshot failed, vote dropped module={module_name}")
@@ -306,16 +293,13 @@ def _commit_decisions(ctx: object, spec: EventSpec, module_name: str, before: in
     decisions.commit_from(before, module_name, args_snapshot)
 
 
-def _drop_stale_decisions(ctx: object) -> None:
+def _drop_stale_decisions(ctx: BeforeToolContext) -> None:
     """作废基于旧参数作出的决定票；参数被后续回调改写时不再参与裁决。
 
     Args:
-        ctx: 事件上下文。
+        ctx: before_tool 事件上下文。
     """
-    decisions = getattr(ctx, "decisions", None)
-    if not isinstance(decisions, Ballot):
-        return
-    dropped = decisions.drop_stale(getattr(ctx, "args", None))
+    dropped = ctx.decisions.drop_stale(ctx.args)
     if dropped:
         _LOGGER.warning(
             f"[Extension Ballot] dropped {dropped} stale decision(s) ctx={type(ctx).__name__}")
@@ -329,9 +313,7 @@ def _normalize(ctx: object, spec: EventSpec) -> None:
         spec: 当前事件规格。
     """
     for field_name in spec.str_fields:
-        value = getattr(ctx, field_name, _MISSING)
-        if value is _MISSING:
-            continue
+        value = getattr(ctx, field_name)
         if value is None and field_name in spec.preserve_none:
             continue
         if not isinstance(value, str):
@@ -340,9 +322,7 @@ def _normalize(ctx: object, spec: EventSpec) -> None:
                 f"got {type(value).__name__} value={preview(value)}")
         setattr(ctx, field_name, str(value))
     for field_name in spec.list_fields:
-        value = getattr(ctx, field_name, _MISSING)
-        if value is _MISSING:
-            continue
+        value = getattr(ctx, field_name)
         if not isinstance(value, list):
             _LOGGER.error(
                 f"[Extension Normalize] {type(ctx).__name__}.{field_name} must be list, "
