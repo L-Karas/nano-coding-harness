@@ -355,11 +355,7 @@ def _load_extension(folder: Path) -> list[str] | None:
             raise TypeError("register(api) 必须是同步函数")
 
         api = ExtensionAPI()
-        result = register(api)
-        if inspect.isawaitable(result):
-            if inspect.iscoroutine(result):
-                result.close()
-            raise TypeError("register(api) 必须是同步函数")
+        register(api)
         registered = commit_extension(api, module_name)
         _LOGGER.info(
             f"[Extension Load] loaded {folder.name} (registered {len(registered)} callback(s))")
