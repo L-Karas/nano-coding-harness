@@ -155,7 +155,7 @@ def test_allow_without_numeric_confidence_votes_ask(jev, monkeypatch, confidence
     ctx = decide(jev, "echo hi",
                  lambda request: httpx.Response(200, json=payload), monkeypatch)
     assert [decision.action for decision in ctx.decisions] == ["ask"]
-    assert "confidence" in ctx.decisions[0].reason
+    assert "confidence" in list(ctx.decisions)[0].reason
 
 
 @pytest.mark.parametrize("choice", ["ask", "deny"])
@@ -188,7 +188,7 @@ def test_non_terminal_tool_is_ignored(jev, monkeypatch):
     patch_http(jev, monkeypatch, handler)
     ctx = BeforeToolContext(tool_name="read_file", args={"path": "a.txt"})
     asyncio.run(jev.on_before_terminal(ctx))
-    assert ctx.decisions == []
+    assert list(ctx.decisions) == []
 
 
 @pytest.mark.parametrize("args", [{}, {"command": ""}])
@@ -199,7 +199,7 @@ def test_terminal_without_command_is_ignored(jev, monkeypatch, args):
     patch_http(jev, monkeypatch, handler)
     ctx = BeforeToolContext(tool_name="terminal", args=args)
     asyncio.run(jev.on_before_terminal(ctx))
-    assert ctx.decisions == []
+    assert list(ctx.decisions) == []
 
 
 # ---------- 失败兜底（一律 ask） ----------
@@ -257,7 +257,7 @@ def test_reason_matches_action(jev, monkeypatch):
         ctx = decide(jev, "echo hi",
                      lambda request, choice=choice: httpx.Response(200, json=jev_answer(choice)),
                      monkeypatch)
-        reason = ctx.decisions[0].reason.lower()
+        reason = list(ctx.decisions)[0].reason.lower()
         assert word in reason
         assert "blocked" not in reason
 

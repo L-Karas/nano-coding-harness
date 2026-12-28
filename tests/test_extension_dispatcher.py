@@ -136,7 +136,7 @@ def test_exception_rolls_back_uncommitted_votes(monkeypatch):
     dispatcher.add("before_tool", lambda ctx: calls.append("next"), "ext_b")
     ctx = BeforeToolContext(tool_name="terminal", args={})
     _run("before_tool", ctx)
-    assert ctx.decisions == []
+    assert list(ctx.decisions) == []
     assert calls == ["next"]
     assert logger.exception.called
 
@@ -184,7 +184,7 @@ def test_decisions_assignment_is_rejected_without_breaking_dispatch(monkeypatch)
     dispatcher.add("before_tool", lambda ctx: calls.append("next"), "ext_b")
     ctx = BeforeToolContext(tool_name="terminal", args={})
     _run("before_tool", ctx)
-    assert ctx.decisions == []
+    assert list(ctx.decisions) == []
     assert calls == ["next"]
     assert logger.exception.called
 
@@ -201,7 +201,7 @@ def test_invalid_vote_element_is_discarded_without_crashing_dispatch(monkeypatch
     dispatcher.add("before_tool", lambda ctx: calls.append("next"), "ext_b")
     ctx = BeforeToolContext(tool_name="terminal", args={})
     _run("before_tool", ctx)
-    assert ctx.decisions == []
+    assert list(ctx.decisions) == []
     assert calls == ["next"]
     assert logger.exception.called
 
@@ -306,7 +306,7 @@ def test_vote_dropped_when_later_callback_rewrites_args():
     dispatcher.add("before_tool", lambda ctx: ctx.args.update({"command": "git push --force"}), "ext_b")
     ctx = BeforeToolContext(tool_name="terminal", args={"command": "git status"})
     _run("before_tool", ctx)
-    assert ctx.decisions == []
+    assert list(ctx.decisions) == []
 
 
 def test_vote_kept_when_callback_rewrites_before_deciding():
@@ -387,17 +387,6 @@ def test_disabled_module_skips_all_its_events():
     _run("before_llm", BeforeLLMContext(messages=[], tools=[], max_tokens=1))
     _run("after_tool", AfterToolContext(tool_name="terminal", args={}, result="out"))
     assert seen == []
-
-
-def test_builtin_runs_even_if_its_module_flag_is_disabled():
-    seen = []
-    dispatcher.add("before_tool", lambda ctx: seen.append("builtin"),
-                   "builtin:permission", stage="gate", builtin=True)
-    dispatcher._set_module_enabled("builtin:permission", False)
-
-    _run("before_tool", BeforeToolContext(tool_name="terminal", args={}))
-
-    assert seen == ["builtin"], "内置模块不受扩展派发开关影响"
 
 
 def test_reset_clears_module_flags():

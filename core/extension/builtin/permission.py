@@ -13,16 +13,18 @@ import re
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Callable, Iterable, Iterator
 from urllib.parse import urlsplit
 
 from core.config import CONFIGMANAGER, WORKDIR
-from core.extension.api import ExtensionAPI
 from core.extension.builtin.permission_patterns import floor_denial, is_destructive
 from core.extension.context import BeforeToolContext, Decision
 from core.extension.protocol import ACTIONS
 from core.interaction import ask_permission
 from core.shared.logger import get_logger, preview
+
+if TYPE_CHECKING:
+    from core.extension.builtin import _BuiltinExtensionAPI
 
 _LOGGER = get_logger(__name__)
 
@@ -426,7 +428,7 @@ def _outside_listing(paths: list[str]) -> str:
 
 
 def _confirm(question: str, details: list[str]) -> bool:
-    """通过 UI 面板询问用户（details 为触发数据段落，单独样式展示）。
+    """默认确认卡：通过 UI 面板询问用户（details 为触发数据段落，单独样式展示）。
 
     Args:
         question: 确认问题。
@@ -436,6 +438,15 @@ def _confirm(question: str, details: list[str]) -> bool:
         用户输入 y / yes 时为 True，其余一律为 False。
     """
     return ask_permission(question, details).strip().lower() in ("y", "yes")
+
+
+def _current_approval_mode() -> str:
+    """默认审批模式来源：每次裁决实时读取运行中的配置单例。
+
+    Returns:
+        配置中的 approval_mode。
+    """
+    return str(CONFIGMANAGER.config.approval_mode)
 
 
 # ---------- 权限门 ----------
@@ -538,7 +549,7 @@ def _card_details(details: list[str], summary: str) -> list[str]:
 
 
 def _apply_votes(ctx: BeforeToolContext, extension_votes: Iterable[Decision],
-                 rule_vote: RuleVote) -> None:
+                 rule_vote: RuleVote, confirm: Callable[[str, list[str]], bool]) -> None:
     """用户表态：动作唯一时采用；不唯一时弹冲突卡，拒绝统一收口为 Permission denied by user。
 
     extension_votes 为扩展决定票；规则票由 rule_vote 提供。rule_vote.details 是规则层越界
@@ -548,6 +559,7 @@ def _apply_votes(ctx: BeforeToolContext, extension_votes: Iterable[Decision],
         ctx: before_tool 事件上下文。
         extension_votes: 扩展提交的决定票。
         rule_vote: 规则层的决定票与触发数据。
+        confirm: 确认卡回调。
     """
     votes = ([rule_vote.decision] if rule_vote.decision is not None
              else []) + list(extension_votes)
@@ -558,7 +570,7 @@ def _apply_votes(ctx: BeforeToolContext, extension_votes: Iterable[Decision],
         sources = "\n".join(
             f"- {vote.source}: {vote.action} ({vote.reason})" for vote in votes)
         details = _card_details([sources, *rule_vote.details], summary)
-        if not _confirm("Decision conflict:", details):
+        if not confirm("Decision conflict:", details):
             _block_by_user(ctx)
         return
 
@@ -577,7 +589,7 @@ def _apply_votes(ctx: BeforeToolContext, extension_votes: Iterable[Decision],
         else:
             ctx._set_blocked(f"[Extension blocked] {vote.reason}")
         return
-    allowed = _confirm(vote.reason, _card_details(rule_vote.details, summary))  # ask
+    allowed = confirm(vote.reason, _card_details(rule_vote.details, summary))  # ask
     _LOGGER.info(f"[Permission] ask tool={ctx.tool_name} reason={preview(vote.reason)} "
                  f"answered={'yes' if allowed else 'no'}")
     if not allowed:
@@ -595,7 +607,7 @@ def _block_by_user(ctx: BeforeToolContext) -> None:
     ctx._set_blocked("Permission denied by user")
 
 
-def _apply_defaults(ctx: BeforeToolContext) -> None:
+def _apply_defaults(ctx: BeforeToolContext, confirm: Callable[[str, list[str]], bool]) -> None:
     """默认层：无任何用户表态时生效。
 
     Manual（含未实现的 LLM / Decision Model）对危险命令与越界访问询问；
@@ -603,6 +615,7 @@ def _apply_defaults(ctx: BeforeToolContext) -> None:
 
     Args:
         ctx: before_tool 事件上下文。
+        confirm: 确认卡回调。
     """
     tool_name, args = ctx.tool_name, ctx.args
     if tool_name == "terminal":
@@ -620,7 +633,7 @@ def _apply_defaults(ctx: BeforeToolContext) -> None:
             reasons.append(_OUTSIDE_TITLE)
             details.append(_outside_listing(outside))  # 路径清单属触发数据，与确认文本分开着色
         details.append(_call_summary(tool_name, args))
-        if not _confirm("\n\n".join(reasons), details):
+        if not confirm("\n\n".join(reasons), details):
             _block_by_user(ctx)
         return
 
@@ -629,19 +642,30 @@ def _apply_defaults(ctx: BeforeToolContext) -> None:
             and _is_outside_workdir(args.get("path", ""), _workdir(ctx))):
         _LOGGER.info(f"[Permission] default layer tool={tool_name} "
                      f"outside path={preview(args.get('path', ''))} workdir={_workdir(ctx)}")
-        if not _confirm(_OUTSIDE_TITLE, [_call_summary(tool_name, args)]):
+        if not confirm(_OUTSIDE_TITLE, [_call_summary(tool_name, args)]):
             _block_by_user(ctx)
 
 
-def build_gate(rules: Rules) -> Callable[[BeforeToolContext], None]:
+def build_gate(
+    rules: Rules,
+    *,
+    confirm_card: Callable[[str, list[str]], bool] | None = None,
+    approval_mode_reader: Callable[[], str] | None = None,
+) -> Callable[[BeforeToolContext], None]:
     """构造权限门回调：地板 → 规则/扩展表态 → 默认层；Yolo 只留地板。
 
     Args:
         rules: 已解析的规则集。
+        confirm_card: 确认卡回调（问题, 触发数据段落 → 是否放行）；省略时通过
+            core.interaction.ask_permission 询问用户。
+        approval_mode_reader: 返回当前审批模式的零参函数；省略时每次裁决实时读取
+            CONFIGMANAGER 配置（设置变更无需重启）。
 
     Returns:
         gate 阶段的 before_tool 回调。
     """
+    ask = confirm_card or _confirm
+    current_mode = approval_mode_reader or _current_approval_mode
 
     def gate(ctx: BeforeToolContext) -> None:
         """对一次工具调用执行权限裁决。
@@ -659,21 +683,21 @@ def build_gate(rules: Rules) -> Callable[[BeforeToolContext], None]:
                 return
 
         # Yolo 相信 LLM 的输出结果：地板之外不再校验（规则 / 扩展票 / 默认层全跳过）
-        if CONFIGMANAGER.config.approval_mode == "Yolo":
+        if current_mode() == "Yolo":
             return
 
         rule_vote = _rule_vote(rules, ctx)
         if rule_vote.decision is not None or ctx.decisions:
-            _apply_votes(ctx, ctx.decisions, rule_vote)
+            _apply_votes(ctx, ctx.decisions, rule_vote, ask)
             return
 
-        _apply_defaults(ctx)
+        _apply_defaults(ctx, ask)
         # 其余工具（含 mcp_*）没有规则与默认层：直接放行
 
     return gate
 
 
-def register(api: ExtensionAPI, rules: Rules) -> None:
+def register(api: "_BuiltinExtensionAPI", rules: Rules) -> None:
     """注册内置权限门：固定 gate 阶段并声明 fail-closed。
 
     Args:

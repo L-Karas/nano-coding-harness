@@ -209,12 +209,3 @@ def test_manifest_key_order_is_preserved(tmp_path):
     )
     assert [key for key, _value in pairs] == ["enabled", "description", "z"]
 
-
-def test_toggle_rejects_folder_without_registry_entry(tmp_path):
-    folder = _make_extension(tmp_path, "ghost")
-    loader._FOLDERS["ghost"] = folder  # 模拟目录级异常后残留的 limbo 项
-
-    result = toggle_extension("ghost")
-
-    assert result.ok is False
-    assert "restart to load it" in result.message

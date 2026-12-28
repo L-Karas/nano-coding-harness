@@ -10,7 +10,7 @@ import sys
 from dataclasses import dataclass
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
-from typing import Iterable, NamedTuple
+from typing import NamedTuple
 
 import core.extension.dispatcher as dispatcher
 import core.extension.registry as registry
@@ -24,8 +24,23 @@ _LOGGER = get_logger(__name__)
 
 _LOADED = False
 _LOADING = False
-_FOLDERS: dict[str, Path] = {}
-_LOAD_ERRORS: dict[str, str] = {}
+_ENTRIES: dict[str, "_LoadedExtension"] = {}
+
+
+@dataclass
+class _LoadedExtension:
+    """一个已扫描扩展的内存记录：派发开关与 /extensions 展示都由它派生。
+
+    enabled 是清单声明 / 启停写盘后的启用状态，None 表示清单不可用（缺失 / 非法）；
+    error 非空表示清单非法或加载 / 注册失败（events 为空、不参与派发）；
+    description 是加载时清单里声明的描述，启停不改写它。
+    """
+
+    folder: Path
+    description: str
+    enabled: bool | None = None
+    error: str = ""
+    events: tuple[str, ...] = ()
 
 
 class _ManifestState(NamedTuple):
@@ -35,6 +50,39 @@ class _ManifestState(NamedTuple):
     description: str
     enabled: bool
     data: dict
+
+
+def _publish(name: str, entry: _LoadedExtension) -> None:
+    """把内存记录投影到 registry：展示状态与失败文案只在这里拼装。
+
+    Args:
+        name: 扩展目录名。
+        entry: 已扫描扩展的内存记录。
+    """
+    registry.record(
+        name,
+        "user",
+        enabled=entry.enabled is True and not entry.error,
+        detail=_detail(entry.error, entry.enabled),
+        events=entry.events,
+        description=entry.description,
+        error=bool(entry.error),
+    )
+
+
+def _detail(error: str, enabled: bool | None) -> str:
+    """失败文案：清单声明禁用时同时保留用户关闭状态；无失败时为空串。
+
+    Args:
+        error: 失败原因；空串表示加载成功。
+        enabled: 启用状态；None 表示清单不可用。
+
+    Returns:
+        展示文案。
+    """
+    if not error:
+        return ""
+    return f"disabled · {error}" if enabled is False else error
 
 
 @dataclass(frozen=True)
@@ -52,6 +100,8 @@ def load_extensions(directory: Path | None = None) -> None:
     清单合法的扩展无论 enabled 都会 import + register（保持注册顺序稳定），
     enabled 决定模块是否参与派发；清单缺失 / 非法仍按未加载处理。
     目录级异常时允许调用方重试：已处理过的文件夹会跳过，避免重复注册。
+    重入（扩展在 import / register 期间再次调用本函数）直接返回：当前目录尚未
+    写入 `_ENTRIES`，重入扫描会把它再注册一遍。
 
     Args:
         directory: 扩展根目录；省略时使用 PATHS.EXTENSION_DIR。
@@ -67,67 +117,50 @@ def load_extensions(directory: Path | None = None) -> None:
             _LOADED = True
             return
 
-        def _record(
-            folder: Path,
-            description: str,
-            *,
-            enabled: bool,
-            detail: str = "",
-            events: Iterable[str] = (),
-            error: bool = False,
-        ) -> None:
-            """登记本目录的扫描结果；外部扩展来源固定为 user。
-
-            Args:
-                folder: 扩展目录。
-                description: 清单描述。
-                enabled: 是否参与派发。
-                detail: 失败或组合展示文案。
-                events: 已注册事件名。
-                error: 是否加载失败。
-            """
-            registry.record(folder.name, "user", enabled=enabled, detail=detail,
-                            events=events, description=description, error=error)
-
         # todo: 回调顺序与扩展文件夹名相关，应由用户控制
         for folder in sorted(target.iterdir()):
             if not folder.is_dir() or folder.name.startswith("_"):
                 continue
-            if folder.name in _FOLDERS:
+            if folder.name in _ENTRIES:
                 continue
-            manifest = _manifest_state(folder)
-            _FOLDERS[folder.name] = folder
-            if manifest.reason is not None:
-                _LOAD_ERRORS[folder.name] = manifest.reason
-                _record(folder, manifest.description, enabled=False,
-                        detail=manifest.reason, error=True)
-                continue
-            try:
-                events = _load_extension(folder)
-            except Exception:
-                _LOGGER.exception(
-                    f"[Extension Load] load failed, extension isolated: {folder.name}")
-                _LOAD_ERRORS[folder.name] = "load failed"
-                _record(folder, manifest.description, enabled=False,
-                        detail=_failure_detail(manifest.enabled, "load failed"), error=True)
-                continue
-            if events is None:
-                _LOAD_ERRORS[folder.name] = "missing register(api)"
-                _record(folder, manifest.description, enabled=False,
-                        detail=_failure_detail(manifest.enabled, "missing register(api)"),
-                        error=True)
-                continue
-            dispatcher._set_module_enabled(_module_name(folder.name), manifest.enabled)
-            _record(folder, manifest.description, enabled=manifest.enabled, events=events)
+            _load_folder(folder)
         _LOADED = True
     except Exception:
         _LOGGER.exception(
-            f"[Extension Load] scan aborted, _LOADED reset for retry: "
+            f"[Extension Load] scan aborted, _LOADED stays False for retry: "
             f"{directory or PATHS.EXTENSION_DIR}")
-        _LOADED = False
         raise
     finally:
         _LOADING = False
+
+
+def _load_folder(folder: Path) -> None:
+    """扫描并登记单个扩展目录；清单非法或加载失败只影响本目录。
+
+    Args:
+        folder: 扩展目录。
+    """
+    manifest = _manifest_state(folder)
+    if manifest.reason is not None:
+        entry = _LoadedExtension(folder, manifest.description, error=manifest.reason)
+    else:
+        try:
+            events = _load_extension(folder)
+        except Exception:
+            _LOGGER.exception(
+                f"[Extension Load] load failed, extension isolated: {folder.name}")
+            entry = _LoadedExtension(folder, manifest.description, error="load failed")
+        else:
+            if events is None:
+                entry = _LoadedExtension(
+                    folder, manifest.description, error="missing register(api)")
+            else:
+                entry = _LoadedExtension(
+                    folder, manifest.description, events=tuple(events))
+                dispatcher._set_module_enabled(_module_name(folder.name), manifest.enabled)
+        entry.enabled = manifest.enabled
+    _ENTRIES[folder.name] = entry
+    _publish(folder.name, entry)
 
 
 def reset() -> None:
@@ -137,8 +170,7 @@ def reset() -> None:
     _LOADING = False
     for name in [name for name in sys.modules if name.startswith("nano_extension_")]:
         sys.modules.pop(name, None)
-    _FOLDERS.clear()
-    _LOAD_ERRORS.clear()
+    _ENTRIES.clear()
 
 
 def toggle_extension(name: str) -> ToggleResult:
@@ -150,24 +182,24 @@ def toggle_extension(name: str) -> ToggleResult:
     Returns:
         启停操作结果；扩展未加载时 ok=False。
     """
-    folder = _FOLDERS.get(name)
-    if folder is None:
+    entry = _ENTRIES.get(name)
+    if entry is None:
         _LOGGER.warning(f"[Extension Toggle] name={name} rejected: not loaded in this session")
         return ToggleResult(
             False,
             f"Extension '{name}' was not loaded in this session; restart to load it",
         )
-    state = _manifest_state(folder)
+    state = _manifest_state(entry.folder)
     if state.reason is not None:
         _LOGGER.warning(f"[Extension Toggle] name={name} rejected: manifest invalid, "
                         f"reason={state.reason}")
         return ToggleResult(False, f"Cannot toggle '{name}': {state.reason}")
-    return _apply_enabled(name, folder, state, not state.enabled)
+    return _apply_enabled(name, entry, state, not state.enabled)
 
 
 def _apply_enabled(
         name: str,
-        folder: Path,
+        entry: _LoadedExtension,
         state: _ManifestState,
         enabled: bool,
 ) -> ToggleResult:
@@ -175,65 +207,42 @@ def _apply_enabled(
 
     Args:
         name: 扩展目录名。
-        folder: 扩展目录路径。
+        entry: 该扩展的内存记录。
         state: 当前清单状态。
         enabled: 目标启用状态。
 
     Returns:
         启停操作结果。
     """
-    entry = _entry(name)
-    if entry is None:
-        _LOGGER.warning(f"[Extension Toggle] name={name} rejected: registry entry missing")
-        return ToggleResult(
-            False,
-            f"Extension '{name}' was not loaded in this session; restart to load it",
-        )
     data = {**state.data, "enabled": bool(enabled)}
     try:
-        _write_manifest(folder / "extension.json", data)
+        _write_manifest(entry.folder / "extension.json", data)
     except Exception as exc:  # 文件系统 / 编码错误都回滚，不能让 UI 动作抛穿
         _LOGGER.exception(
-            f"[Extension Manifest] write failed name={name} path={folder / 'extension.json'}")
+            f"[Extension Manifest] write failed name={name} "
+            f"path={entry.folder / 'extension.json'}")
         return ToggleResult(False, f"Failed to save extension state: {exc}")
 
-    events = entry.events
-    description = entry.description
-
-    if name not in _LOAD_ERRORS:
+    entry.enabled = bool(enabled)
+    if not entry.error:
         dispatcher._set_module_enabled(_module_name(name), bool(enabled))
-        registry.record(name, "user", enabled=bool(enabled), detail="",
-                        events=events, description=description)
+        _publish(name, entry)
         action = "Enabled" if enabled else "Disabled"
-        _LOGGER.info(f"[Extension Toggle] name={name} enabled={enabled} events={len(events)}")
+        _LOGGER.info(
+            f"[Extension Toggle] name={name} enabled={enabled} events={len(entry.events)}")
         return ToggleResult(True, f"{action} extension '{name}'")
 
-    error = _LOAD_ERRORS.get(name, "load failed")
-    registry.record(name, "user", enabled=False,
-                    detail=error if enabled else f"disabled · {error}",
-                    events=events, description=description, error=True)
+    # 加载失败的扩展只写盘与更新登记：仍不参与派发
+    _publish(name, entry)
     if enabled:
         _LOGGER.warning(f"[Extension Toggle] name={name} enable requested but module failed to load: "
-                        f"{error}")
+                        f"{entry.error}")
         return ToggleResult(
             True,
-            f"Set extension '{name}' to enabled, but it still fails to load: {error}",
+            f"Set extension '{name}' to enabled, but it still fails to load: {entry.error}",
             warning=True,
         )
     return ToggleResult(True, f"Disabled extension '{name}'")
-
-
-def _entry(name: str) -> registry.ExtensionInfo | None:
-    """从登记表取当前 user 扩展条目；不存在时返回 None。
-
-    Args:
-        name: 扩展目录名。
-
-    Returns:
-        对应的登记条目；不存在时返回 None。
-    """
-    return next((entry for entry in registry.list_extensions()
-                 if entry.origin == "user" and entry.name == name), None)
 
 
 def _manifest_state(folder: Path) -> _ManifestState:
@@ -290,19 +299,6 @@ def _manifest_description(value: object, folder_name: str) -> str:
             f"[Extension Manifest] description is not a string, ignored: {folder_name}")
         return ""
     return " ".join(value.split())
-
-
-def _failure_detail(enabled: bool, reason: str) -> str:
-    """加载失败时的展示文案：配置禁用时同时保留用户关闭状态。
-
-    Args:
-        enabled: 清单是否声明启用。
-        reason: 失败原因。
-
-    Returns:
-        带启用状态的失败文案。
-    """
-    return reason if enabled else f"disabled · {reason}"
 
 
 def _module_name(folder_name: str) -> str:

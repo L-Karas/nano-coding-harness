@@ -3,9 +3,13 @@
 迁移自旧 hook 的 tool_call_log_hook；以 observer 阶段注册，先于权限门执行，
 因此被拦下的调用同样有日志。
 """
-from core.extension.api import ExtensionAPI
+from typing import TYPE_CHECKING
+
 from core.extension.context import BeforeToolContext
 from core.shared.logger import get_logger, preview
+
+if TYPE_CHECKING:
+    from core.extension.builtin import _BuiltinExtensionAPI
 
 _LOGGER = get_logger(__name__)
 
@@ -19,10 +23,10 @@ def tool_call_log_hook(ctx: BeforeToolContext) -> None:
     _LOGGER.info(f"[HOOK] call tool {ctx.tool_name} args={preview(ctx.args)}")
 
 
-def register(api: ExtensionAPI) -> None:
+def register(api: "_BuiltinExtensionAPI") -> None:
     """注册调用日志观察者：observer 阶段对裁决无副作用。
 
     Args:
-        api: 扩展注册缓冲对象。
+        api: 内置扩展注册缓冲对象。
     """
     api.on("before_tool", tool_call_log_hook, stage="observer")

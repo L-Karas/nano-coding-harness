@@ -116,7 +116,8 @@ def _set_module_enabled(module_name: str, enabled: bool) -> None:
     """切换一个扩展模块的派发开关。
 
     外部扩展禁用后回调仍保留在注册表中，只在下一次派发时跳过，重新启用无需重新
-    import / register。内置模块的派发由 dispatch 的 handler.builtin 分支保证，不受此开关影响。
+    import / register。内置模块不在此开关范围内：生产代码只有 loader 以 `nano_extension_`
+    前缀的模块名调用本函数，`builtin:` 前缀的模块名不会进入禁用集合。
 
     Args:
         module_name: 扩展模块名。
@@ -142,7 +143,7 @@ def is_module_enabled(module_name: str) -> bool:
 
 
 def describe_handlers(event: str) -> tuple[HandlerInfo, ...]:
-    """返回某事件当前注册的只读快照；未知事件立即报错。
+    """返回某事件当前注册的只读快照；未知事件立即报错。供测试与诊断使用，不属于派发接口。
 
     Args:
         event: 事件名。
@@ -172,7 +173,8 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
     """按 user → observer → gate 顺序调用事件回调，原地修改 ctx；普通回调异常只影响自身，
     fail_closed 回调在可拦截事件上抛错时会置 blocked 并短路后续回调。
 
-    被禁用模块的回调不参与派发；内置模块不受模块开关影响。
+    被禁用模块的回调不参与派发；禁用集合只记录外部扩展的模块名（`nano_extension_` 前缀），
+    内置模块始终参与派发。
 
     Args:
         event: 事件名。
@@ -191,7 +193,7 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
     handlers = [
         handler for handler in _HANDLERS.get(event, ())
         if (include_external or handler.builtin)
-        and (handler.builtin or is_module_enabled(handler.module_name))
+        and is_module_enabled(handler.module_name)
     ]
     handlers.sort(key=lambda handler: STAGE_ORDER[handler.stage])
 

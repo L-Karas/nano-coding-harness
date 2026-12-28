@@ -148,9 +148,9 @@ def register(api):
     api.on(event, callback)   # event ∈ EVENTS，callback 为同步或异步可调用对象
 ```
 
-- `event` 取值：`before_llm` / `after_llm` / `before_tool` / `tool_execute` / `after_tool`；未知事件名抛 `ValueError`。
-- `callback` 非 callable 抛 `TypeError`。
-- `register` 内抛出的任何异常（包括上面两种）都会让**整个扩展作废**，因此建议只做注册、把逻辑放在独立函数里。`register(api)` 必须是**同步函数**；`async def register` 会被当作加载失败。
+- `event` 取值：`before_llm` / `after_llm` / `before_tool` / `tool_execute` / `after_tool`；未知事件名在提交注册时抛 `ValueError`。
+- `callback` 非 callable 在提交注册时抛 `TypeError`。
+- `api.on()` 只做缓冲；loader 在 `register` 返回后立即提交注册并校验。`register` 或提交时抛出的任何异常都会让**整个扩展作废**，因此建议只做注册、把逻辑放在独立函数里。`register(api)` 必须是**同步函数**；`async def register` 会被当作加载失败。
 - 回调签名固定为一个上下文对象：`def hook(ctx)` 或 `async def hook(ctx)`；返回值会被忽略，只通过修改 `ctx` 生效。
 - `api` 没有配置读取接口；扩展所需配置直接写在同一个 `extension.json` 中，由扩展自行读取（见 5.8）。
 
@@ -442,7 +442,7 @@ def _mark(ctx, tag):
 2. **`enabled` 不是严格布尔 `true`**：`"true"`、`1`、`"yes"` 仍会注册，但 hook 不派发；用 `Ctrl+E` 或手改为 `true` 并重启。
 3. **文件夹以 `_` 开头**：会被跳过。
 4. **缺少 `__init__.py` 或 `register`**：该扩展被跳过，检查 `loader.log`。
-5. **`register` 里抛错**：例如 `api.on("before_llm", "not-callable")`（`TypeError`）或事件名拼写错误（`ValueError`）。原子提交意味着此时**该扩展零注册**，其它扩展不受影响。
+5. **`register` 里抛错，或缓冲的注册在提交时被拒**：`register` 自身异常（如 `TypeError`）；或 `api.on()` 缓冲的条目在提交注册时校验失败——回调不可调用（`TypeError`）、事件名拼写错误（`ValueError`）。原子提交意味着此时**该扩展零注册**，其它扩展不受影响。
 6. **写错了目录**：必须是**启动进程时工作目录**下的 `.nano-harness/extensions/`，且只扫描直接子文件夹。
 7. **回调异常被 fail-open 吞掉**：外部回调异常只记 `dispatcher.log` 并视为弃权（内置权限门是 fail-closed，异常会导致拒绝）；`inject_messages` / `tool_calls` 写成非 list 会被丢弃并记 ERROR，`ctx.decisions` 直接塞非 `Decision` 对象会被拒绝。
 8. **包内模块用了裸绝对导入**：`import helpers` / `from helpers import x` 不会命中扩展目录（扩展目录不在 `sys.path`），必须写成 `from .helpers import x`；此时扩展整体加载失败，见 `loader.log`。

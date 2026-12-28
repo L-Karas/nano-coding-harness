@@ -1,13 +1,14 @@
 """ExtensionAPI 注册缓冲、host 身份与上下文对象的状态方法。"""
 import pytest
 
-from core.extension.api import EVENTS, ExtensionAPI
+from core.extension.api import ExtensionAPI
 from core.extension.builtin import _BuiltinExtensionAPI
 from core.extension.context import (
     AfterLLMContext, AfterToolContext, BeforeLLMContext, BeforeToolContext,
     Ballot, Decision, ToolExecuteContext,
 )
-from core.extension.protocol import Registration
+from core.extension.host import commit_extension
+from core.extension.protocol import EVENTS, Registration
 
 
 def test_on_buffers_and_commit_returns_registrations():
@@ -18,19 +19,21 @@ def test_on_buffers_and_commit_returns_registrations():
     assert api._commit() == []  # 已清空
 
 
-def test_on_rejects_unknown_event_and_non_callable():
+def test_invalid_registration_is_rejected_at_commit():
     api = ExtensionAPI()
-    with pytest.raises(ValueError):
-        api.on("never", lambda ctx: None)
+    api.on("never", lambda ctx: None)
+    with pytest.raises(ValueError, match="未知扩展事件"):
+        commit_extension(api, "ext")
+    api.on("before_llm", "not-callable")
+    with pytest.raises(TypeError, match="必须可调用"):
+        commit_extension(api, "ext")
+
+
+def test_external_api_has_no_stage_or_fail_closed_parameters():
+    api = ExtensionAPI()
     with pytest.raises(TypeError):
-        api.on("before_llm", "not-callable")
-
-
-def test_external_api_rejects_builtin_stage_and_fail_closed():
-    api = ExtensionAPI()
-    with pytest.raises(ValueError):
         api.on("before_tool", lambda ctx: None, stage="gate")
-    with pytest.raises(ValueError):
+    with pytest.raises(TypeError):
         api.on("before_tool", lambda ctx: None, fail_closed=True)
 
 
@@ -41,12 +44,11 @@ def test_builtin_api_accepts_gate_stage():
     assert api._commit() == [Registration("before_tool", fn, "gate", True)]
 
 
-def test_on_rejects_unknown_stage_for_external_and_builtin():
+def test_builtin_api_rejects_unknown_stage_at_commit():
+    api = _BuiltinExtensionAPI()
+    api.on("before_tool", lambda ctx: None, stage="bogus")
     with pytest.raises(ValueError, match="未知扩展阶段"):
-        ExtensionAPI().on("before_tool", lambda ctx: None, stage="bogus")
-    with pytest.raises(ValueError, match="未知扩展阶段"):
-        _BuiltinExtensionAPI().on(
-            "before_tool", lambda ctx: None, stage="bogus")
+        commit_extension(api, "builtin:test")
 
 
 def test_builtin_flag_is_read_only():
@@ -70,12 +72,18 @@ def test_abort_and_block_helpers_capture_state():
 
     tool = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
     tool.block("no shell")
-    assert tool.decisions[-1].action == "deny"
-    assert tool.decisions[-1].reason == "no shell"
+    votes = list(tool.decisions)
+    assert votes[-1].action == "deny"
+    assert votes[-1].reason == "no shell"
     assert tool.blocked is False
 
     tool.deny("no shell again")
     assert [decision.action for decision in tool.decisions] == ["deny", "deny"]
+
+
+def test_before_tool_rejects_non_ballot_decisions():
+    with pytest.raises(TypeError, match="decisions must be Ballot"):
+        BeforeToolContext(tool_name="terminal", args={}, decisions=[Decision("allow")])
 
 
 def test_before_tool_facts_are_read_only():
@@ -116,7 +124,7 @@ def test_ballot_rejects_invalid_elements_and_actions():
     with pytest.raises(ValueError):
         ballot.append(Decision("approve"))
     ballot.append(Decision("allow", "trusted", source="ext"))
-    assert ballot == [Decision("allow", "trusted", source="ext")]
+    assert list(ballot) == [Decision("allow", "trusted", source="ext")]
 
 
 def test_after_contexts_start_with_empty_inject_messages():

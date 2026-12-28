@@ -1,7 +1,7 @@
 """扩展注册协议：事件、阶段、决定动作、注册记录，以及注册参数的共享校验。
 
-这些常量与校验只在此定义一次；`ExtensionAPI.on()`（扩展缓冲入口）与
-`dispatcher.add()`（底层注册入口）共用同一层校验，避免两处各写一份导致契约漂移。
+这些常量与校验只在此定义一次；校验只在提交注册时执行（dispatcher.add_many / add），
+`ExtensionAPI.on()` 只做缓冲，不再单独校验。
 """
 from dataclasses import dataclass
 from typing import Callable

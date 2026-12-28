@@ -737,8 +737,8 @@ def test_conflict_card_keeps_outside_listing_from_rule(monkeypatch):
     monkeypatch.setattr(permission, "ask_permission",
                         lambda q, details: cards.append((q, details)) or "n")
     gate = build_gate(Rules(external_directory={"terminal": "ask"}))
-    ctx = BeforeToolContext(tool_name="terminal", args={"command": "cat ../secret.txt"},
-                            decisions=[_vote("allow", "trusted")])
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "cat ../secret.txt"})
+    ctx.decisions.append(_vote("allow", "trusted"))
     gate(ctx)
     assert cards == [("Decision conflict:",
                       ["- rule: ask (Access outside working directory:)\n"
@@ -834,8 +834,8 @@ def test_yolo_skips_extension_votes(monkeypatch):
     _with_mode(monkeypatch, "Yolo")
     _no_prompt(monkeypatch)
     for action in ("deny", "ask"):
-        ctx = BeforeToolContext(tool_name="terminal", args={"command": "rm old.txt"},
-                                decisions=[_vote(action, "policy")])
+        ctx = BeforeToolContext(tool_name="terminal", args={"command": "rm old.txt"})
+        ctx.decisions.append(_vote(action, "policy"))
         build_gate(Rules())(ctx)
         assert not ctx.blocked, action
 
@@ -885,3 +885,25 @@ def test_read_file_url_matches_path_rule_against_raw_url():
                             args={"path": "https://example.com/shot.png"})
     gate(ctx)
     assert ctx.blocked and ctx.block_reason.startswith("Permission denied by rule:")
+
+
+def test_build_gate_accepts_injected_confirm_card_and_approval_mode_reader():
+    """注入接缝：不 patch 模块全局也能驱动确认卡与审批模式。"""
+    cards = []
+
+    def confirm_card(question, details):
+        cards.append(question)
+        return False
+
+    yolo_gate = build_gate(Rules(), confirm_card=confirm_card,
+                           approval_mode_reader=lambda: "Yolo")
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "cat ../secret.txt"})
+    yolo_gate(ctx)
+    assert not ctx.blocked and cards == []
+
+    manual_gate = build_gate(Rules(), confirm_card=confirm_card,
+                             approval_mode_reader=lambda: "Manual")
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "rm old.txt"})
+    manual_gate(ctx)
+    assert ctx.blocked and ctx.block_reason == "Permission denied by user"
+    assert cards == ["Destructive command detected"]

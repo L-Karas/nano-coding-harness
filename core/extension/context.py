@@ -8,7 +8,7 @@
 """
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, ClassVar, Iterable, Iterator
+from typing import Any, ClassVar, Iterator
 
 from core.extension.protocol import ACTIONS
 from core.runtime_context import ToolContext
@@ -29,14 +29,9 @@ class Ballot:
 
     __slots__ = ("_votes",)
 
-    def __init__(self, votes: Iterable[Decision] = ()) -> None:
-        """用可选初始票初始化票箱。
-
-        Args:
-            votes: 初始决定票序列。
-        """
+    def __init__(self) -> None:
+        """初始化空票箱。"""
         self._votes: list[Decision] = []
-        self.extend(votes)
 
     def vote(self, action: str, reason: str = "") -> None:
         """登记一票；action 非法立即报错。
@@ -68,15 +63,6 @@ class Ballot:
         if decision.action not in ACTIONS:
             raise ValueError(f"unknown action: {decision.action!r}")
         self._votes.append(decision)
-
-    def extend(self, decisions: Iterable[Decision]) -> None:
-        """批量追加决定票（逐个校验）。
-
-        Args:
-            decisions: 待追加的决定票序列。
-        """
-        for decision in decisions:
-            self.append(decision)
 
     def commit_from(self, before: int, source: str, args_snapshot: dict | None) -> None:
         """把本次回调新增的票收敛为最后一张，并写入来源 / 参数快照。
@@ -135,27 +121,8 @@ class Ballot:
         """
         return iter(self._votes)
 
-    def __getitem__(self, index: int | slice) -> Decision | list[Decision]:
-        """按位置或切片取票。
-
-        Args:
-            index: 票的下标（支持负数）或切片。
-
-        Returns:
-            对应位置的 Decision，或切片得到的 Decision 列表。
-        """
-        return self._votes[index]
-
-    def __bool__(self) -> bool:
-        """票箱是否非空。
-
-        Returns:
-            有票时为 True。
-        """
-        return bool(self._votes)
-
     def __eq__(self, other: object) -> bool:
-        """与 Ballot / list / tuple 比较票集合。
+        """与另一票箱比较票集合。
 
         Args:
             other: 待比较对象。
@@ -165,8 +132,6 @@ class Ballot:
         """
         if isinstance(other, Ballot):
             return self._votes == other._votes
-        if isinstance(other, (list, tuple)):
-            return self._votes == list(other)
         return NotImplemented
 
     def __repr__(self) -> str:
@@ -255,10 +220,14 @@ class BeforeToolContext(_Context):
     _READ_ONLY = frozenset({"tool_name", "cwd", "blocked", "block_reason", "decisions"})
 
     def __post_init__(self) -> None:
-        """把传入的 list[Decision] 统一收进 Ballot。"""
-        # 兼容调用方直接传 list[Decision]；统一收进 Ballot，后续只接受合法票。
+        """拒绝非 Ballot 的决定票集合，避免非法票箱被派发器静默当作无票。
+
+        Raises:
+            TypeError: decisions 不是 Ballot。
+        """
         if not isinstance(self.decisions, Ballot):
-            object.__setattr__(self, "decisions", Ballot(self.decisions))
+            raise TypeError(
+                f"decisions must be Ballot, got {type(self.decisions).__name__}")
 
     def decide(self, action: str, reason: str = "") -> None:
         """登记一票；仅 allow/ask/deny 合法，不改变 blocked。

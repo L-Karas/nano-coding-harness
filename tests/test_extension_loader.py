@@ -338,3 +338,17 @@ def test_load_can_retry_after_directory_level_failure(tmp_path, monkeypatch):
     load_extensions(tmp_path)
     assert _count("before_llm") == 2
     assert [entry.name for entry in list_extensions()] == ["a", "b"]
+
+
+def test_reentrant_load_inside_register_does_not_double_register(tmp_path):
+    body = (
+        "from pathlib import Path\n"
+        "from core.extension.loader import load_extensions\n"
+        "\n"
+        "def register(api):\n"
+        "    api.on('before_llm', lambda ctx: None)\n"
+        f"    load_extensions(Path(r'{tmp_path}'))\n"
+    )
+    _make_extension(tmp_path, "reentrant", body)
+    load_extensions(tmp_path)
+    assert _count("before_llm") == 1
