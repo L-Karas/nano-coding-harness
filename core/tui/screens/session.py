@@ -7,7 +7,15 @@ from typing import Any, Callable, Optional
 from textual.binding import Binding
 from textual.widgets.option_list import Option
 
-from core.tui.screens.base import _InlineConfirm, _ListPickerScreen, _SessionRow, _rebuild_options
+from core.tui.screens.base import (
+    _InlineConfirm,
+    _ListPickerScreen,
+    _SessionRow,
+    _one_line,
+    _rebuild_options,
+)
+
+_CONFIRM_TITLE_CELLS = 60  # 删除确认提示行里的标题预览宽度（cell）：弹窗提示行只有一行
 
 
 class SessionPickerScreen(_InlineConfirm, _ListPickerScreen):
@@ -76,7 +84,7 @@ class SessionPickerScreen(_InlineConfirm, _ListPickerScreen):
         session = next((s for s in self._sessions if s.id == session_id), None)
         if session is None:
             return
-        self._ask_confirm(f'Delete "{session.title or session.id}"?',
+        self._ask_confirm(f'Delete "{_one_line(session.title or session.id, _CONFIRM_TITLE_CELLS)}"?',
                           lambda: self._delete_session(session.id))
 
     def _delete_session(self, session_id: str) -> None:

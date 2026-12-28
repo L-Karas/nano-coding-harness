@@ -83,8 +83,10 @@ def _call_name(tool_call: dict) -> str:
     return (tool_call.get("function") or {}).get("name", "")
 
 
-def _record_request_context(messages: list[dict], tools: list[dict] | None, max_tokens: int,
-                            client: ModelClient) -> None:
+def _record_request_context(
+    messages: list[dict], tools: list[dict] | None, max_tokens: int,
+    client: ModelClient
+) -> None:
     """把本次模型请求的上下文写入当前会话的请求上下文记录（ADR-0018，/export 使用）。
 
     调用点在 ``before_llm`` 扩展之后、调用模型之前：system 提示取扩展改写后的 ``messages[0]``，
@@ -153,15 +155,15 @@ class StepOutcome:
 
 
 async def run_agent_step(
-        history: list[dict],
-        system_prompt: str,
-        *,
-        client: ModelClient,
-        pool: ToolPool,
-        tctx: ToolContext,
-        max_tokens: int,
-        policy: StepPolicy = StepPolicy(),
-        renderer: StepRenderer = StepRenderer(),
+    history: list[dict],
+    system_prompt: str,
+    *,
+    client: ModelClient,
+    pool: ToolPool,
+    tctx: ToolContext,
+    max_tokens: int,
+    policy: StepPolicy = StepPolicy(),
+    renderer: StepRenderer = StepRenderer(),
 ) -> StepOutcome:
     """一次模型调用（扩展 → 重试请求 → 流式解析 → 扩展）与其工具派发（扩展（含权限门）→ 执行 → 扩展）。
 
@@ -216,19 +218,24 @@ async def run_agent_step(
                 provider=client.current_provider,
             )
         except Exception:
-            _LOGGER.exception(f"[Model Call] failed provider={client.current_provider} "
-                              f"model={client.current_model} max_tokens={llm_ctx.max_tokens}")
+            _LOGGER.exception(
+                f"[Model Call] failed provider={client.current_provider} "
+                f"model={client.current_model} max_tokens={llm_ctx.max_tokens}"
+            )
             raise
 
     with renderer.thinking_status(), renderer.scope():
         content, reasoning_content, tool_calls, finish_reason, usage = await streaming_message(
-            stream, on_text=renderer.on_text)
+            stream, on_text=renderer.on_text
+        )
 
     token_usage = usage or {}
-    _LOGGER.info(f"[Model Call] finish={finish_reason} prompt={token_usage.get('prompt_tokens')} "
-                 f"completion={token_usage.get('completion_tokens')} "
-                 f"reasoning={token_usage.get('reasoning_tokens')} tools={len(tool_calls)} "
-                 f"chars={len(content)} elapsed={time.monotonic() - started:.1f}s")
+    _LOGGER.info(
+        f"[Model Call] finish={finish_reason} prompt={token_usage.get('prompt_tokens')} "
+        f"completion={token_usage.get('completion_tokens')} "
+        f"reasoning={token_usage.get('reasoning_tokens')} tools={len(tool_calls)} "
+        f"chars={len(content)} elapsed={time.monotonic() - started:.1f}s"
+    )
 
     assistant_message = {
         "role": "assistant",
@@ -236,7 +243,7 @@ async def run_agent_step(
         "reasoning_content": reasoning_content,
         "usage": usage,
     }
-    injected: list[dict] = []
+
     result_ctx = AfterLLMContext(
         content=content,
         tool_calls=tool_calls or [],
@@ -302,11 +309,11 @@ class _PreparedCall:
 
 
 async def _prepare_tool_call(
-        tool_call: dict,
-        pool: ToolPool,
-        tctx: ToolContext,
-        policy: StepPolicy,
-        renderer: StepRenderer,
+    tool_call: dict,
+    pool: ToolPool,
+    tctx: ToolContext,
+    policy: StepPolicy,
+    renderer: StepRenderer,
 ) -> _PreparedCall:
     """准备阶段（串行）：中断检查 → 解析 → before_tool（含权限门）→ 渲染调用 → tool_execute → 后台路由（命中时先预检）。
 
@@ -334,8 +341,10 @@ async def _prepare_tool_call(
         call = ChatCompletionMessageToolCall(**tool_call)
         tool_args = json.loads(call.function.arguments or "{}")
     except json.JSONDecodeError as e:
-        _LOGGER.warning(f"[Tool Parse] {item.tool_name} args parse failed: {e} "
-                        f"raw={preview(call.function.arguments)}")
+        _LOGGER.warning(
+            f"[Tool Parse] {item.tool_name} args parse failed: {e} "
+            f"raw={preview(call.function.arguments)}"
+        )
         item.outcome = ToolResult.error(f"{type(e).__name__}: {e}")
         return item
     tool_name = call.function.name
@@ -362,9 +371,11 @@ async def _prepare_tool_call(
         return item
 
     if policy.background and should_run_background(tool_name, tool_args):
-        _LOGGER.info(f"[Background Route] {tool_name} -> background "
-                     f"(explicit={tool_args.get('should_run_in_background') is True} "
-                     f"slow={is_slow_operation(tool_name, tool_args)})")
+        _LOGGER.info(
+            f"[Background Route] {tool_name} -> background "
+            f"(explicit={tool_args.get('should_run_in_background') is True} "
+            f"slow={is_slow_operation(tool_name, tool_args)})"
+        )
         # 先预检工具名与参数再转后台：否则未知工具 / 参数错误只能作为后台结果异步回报
         invalid = pool.precheck_call(tool_name, tool_args)
         if invalid is not None:
@@ -394,8 +405,10 @@ def _preview_diff(item: _PreparedCall) -> list[tuple[str, int, str]] | str:
             return preview_write(item.tool_args["path"], item.tool_args["content"])
         return preview_edit(item.tool_args["path"], item.tool_args["old_text"], item.tool_args["new_text"])
     except Exception:
-        _LOGGER.exception(f"[Diff] preview failed tool={item.tool_name} "
-                          f"path={item.tool_args.get('path')}")
+        _LOGGER.exception(
+            f"[Diff] preview failed tool={item.tool_name} "
+            f"path={item.tool_args.get('path')}"
+        )
         return ""
 
 
@@ -423,12 +436,12 @@ def _image_followup_message(attachments: list[ImageAttachment], vision: bool) ->
 
 
 async def _run_tools(
-        tool_calls: list[dict],
-        pool: ToolPool,
-        tctx: ToolContext,
-        policy: StepPolicy,
-        renderer: StepRenderer,
-        vision: bool,
+    tool_calls: list[dict],
+    pool: ToolPool,
+    tctx: ToolContext,
+    policy: StepPolicy,
+    renderer: StepRenderer,
+    vision: bool,
 ) -> tuple[list[dict], list[dict]]:
     """按组派发工具：parallel_safe 声明组内用 asyncio.gather，不可并发工具自成一组形成屏障。
 
@@ -494,19 +507,23 @@ async def _run_tools(
             for item in prepared:
                 if item.exception is not None:
                     if (isinstance(item.exception, asyncio.CancelledError)
-                            and tctx.interrupted):
+                        and tctx.interrupted):
                         item.outcome = ToolResult.cancelled(USER_INTERRUPT_PROMPT)
                     else:
-                        _LOGGER.error(f"[Tool Error] {item.tool_name} raised",
-                                      exc_info=item.exception)
+                        _LOGGER.error(
+                            f"[Tool Error] {item.tool_name} raised",
+                            exc_info=item.exception
+                        )
                         raise item.exception
 
                 outcome = item.outcome
                 output = outcome.content
                 is_error = outcome.is_error
                 if id(item) in started_at:
-                    _LOGGER.info(f"[Tool] {item.tool_name} {'error' if is_error else 'ok'} "
-                                 f"in {time.monotonic() - started_at[id(item)]:.2f}s out={len(output)}ch")
+                    _LOGGER.info(
+                        f"[Tool] {item.tool_name} {'error' if is_error else 'ok'} "
+                        f"in {time.monotonic() - started_at[id(item)]:.2f}s out={len(output)}ch"
+                    )
                 if not is_error and not outcome.is_cancelled:
                     attachments.extend(outcome.images)
                 # 失败 / 取消的结果没有落盘：预览 diff 既不渲染也不落 payload
@@ -525,8 +542,10 @@ async def _run_tools(
                 output = bound_tool_output(item.tool_call_id, item.tool_name, output)
 
                 # 结果按调用 id 交回渲染槽：并进该调用已建好的卡片（含 write / edit 的 diff）
-                renderer.on_tool_result(item.tool_call_id, output, is_error,
-                                        item.diff if show_diff else None)
+                renderer.on_tool_result(
+                    item.tool_call_id, output, is_error,
+                    item.diff if show_diff else None
+                )
 
                 message = _tool_message(item.tool_call_id, output)
                 if show_diff:

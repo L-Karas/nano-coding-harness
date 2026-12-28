@@ -6,8 +6,21 @@ from core.tui.screens import SessionPickerScreen
 
 
 class _Session:
-    def __init__(self, sid):
+    def __init__(self, sid, title="", timestamp="2026-01-01 00:00:00"):
         self.id = sid
+        self.title = title
+        self.timestamp = timestamp
+
+
+class _FakeOptionList:
+    """未挂载路径的 OptionList 替身：记录 set_options 的选项与高亮位置"""
+
+    def __init__(self):
+        self.options = []
+        self.highlighted = None
+
+    def set_options(self, options):
+        self.options = list(options)
 
 
 class _FakeManager:
@@ -61,3 +74,26 @@ def test_list_emptied_renders_placeholder(monkeypatch):
     app._manager = _FakeManager([], current="")
     app._on_session_picked((None, True))
     assert calls == ["empty-card"]
+
+
+def test_picker_search_matches_flattened_full_title():
+    """存储的标题是完整内容（可含换行 / 超长）：搜索对压平后的整条标题匹配（与列表渲染一致）。"""
+    manager = _FakeManager(["s1", "s2"], current="")
+    manager.sessions = [
+        _Session("s1", title="first line\nsecond   part of the long first user message"),
+        _Session("s2", title="other"),
+    ]
+    scr = SessionPickerScreen(manager)
+    fake = _FakeOptionList()
+    scr._list = lambda: fake
+    scr._query = "first line second part"
+    scr._reload()
+    assert [o.id for o in fake.options] == ["s1"]
+
+    scr._query = "long first user message"
+    scr._reload()
+    assert [o.id for o in fake.options] == ["s1"], "按完整标题匹配（不受旧 30 字截断限制）"
+
+    scr._query = "line\nsecond"
+    scr._reload()
+    assert [o.id for o in fake.options] == ["s1"], "跨换行的查询按压平后的标题匹配"

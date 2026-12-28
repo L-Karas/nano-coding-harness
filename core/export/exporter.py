@@ -41,7 +41,21 @@ _LOGGER = get_logger(__name__)
 TOOL_OUTPUT_COLLAPSE_LINES = 20  # 工具输出 / diff 超过该行数时折叠（全文仍在 DOM 里）
 TOOL_OUTPUT_PREVIEW_LINES = 10   # 折叠时展示的预览行数
 SYSTEM_PREVIEW_LINES = 10        # System Prompt 卡片展示的预览行数
+_TITLE_PREVIEW_CHARS = 80        # 页面标题 / 页签标题的渲染截断长度（标题存储为完整内容）
 _ARG_SUMMARY_KEYS = ("command", "path", "file_path", "pattern", "url", "name", "query")
+
+
+def _display_title(title: str) -> str:
+    """渲染用会话标题：压平空白成单行，超长按 _TITLE_PREVIEW_CHARS 截断（追加 …）。
+
+    Args:
+        title: 会话标题（存储为完整内容）。
+
+    Returns:
+        单行标题（未做 HTML 转义）。
+    """
+    flat = " ".join(title.split())
+    return flat[:_TITLE_PREVIEW_CHARS] + ("…" if len(flat) > _TITLE_PREVIEW_CHARS else "")
 
 
 @dataclass
@@ -622,7 +636,7 @@ def _render_header(session: Session, stats: _Stats, context: RequestContext, reb
     Returns:
         HTML 片段。
     """
-    title = _esc(session.title or "(untitled session)")
+    title = _esc(_display_title(session.title) or "(untitled session)")
     time_range = (f"{_esc(stats.first_ts)} — {_esc(stats.last_ts)}"
                   if stats.first_ts else "—")
     info = [
@@ -826,7 +840,7 @@ def build_export(session: Session, *, exported_at: str | None = None) -> str:
     exported = exported_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     context, rebuilt = _resolve_request_context(session.request_context)
     entries_html, stats, outline = _render_messages(session.messages)
-    title_text = session.title or "(untitled session)"
+    title_text = _display_title(session.title) or "(untitled session)"
     page_title = _esc(f"{title_text} — Session Export")
     header = _render_header(session, stats, context, rebuilt, exported)
     system_section = _render_system_section(context, rebuilt)

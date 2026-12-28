@@ -1,4 +1,4 @@
-"""新增 /fork 指令：指令表紧跟 /compact；预览宽度由 TUI 自持、fork 标题由存储侧截断；
+"""新增 /fork 指令：指令表紧跟 /compact；fork 列表与会话列表共用行渲染、按可用行宽截断（无固定预览上限）；
 选中用户消息 → fork_session 分叉新会话 + 重放历史 + 原文填回输入栏；
 无 SessionManager / 回合进行中 / 无用户消息时只提示，不弹窗。
 
@@ -9,7 +9,7 @@ from types import SimpleNamespace
 from rich.console import Console
 
 import core.tui.commands as commands
-from core.tui.screens.fork import ForkScreen, _preview, _FORK_PREVIEW_CHARS as MESSAGE_PREVIEW_CHARS
+from core.tui.screens.fork import ForkScreen, _preview
 from core.tui.ui_textual import ChatApp
 from tests.support import mark_busy
 from core.tui.utils import SLASH_COMMANDS
@@ -81,8 +81,8 @@ def test_fork_registered_right_after_compact():
     assert SLASH_COMMANDS[SLASH_COMMANDS.index("/compact") + 1] == "/fork"
 
 
-def test_preview_truncates_to_named_constant():
-    assert _preview("x" * (MESSAGE_PREVIEW_CHARS + 1)) == "x" * MESSAGE_PREVIEW_CHARS + "…"
+def test_preview_flattens_without_truncation():
+    assert _preview("x" * 100) == "x" * 100, "不做固定宽度截断：截断由 _SessionRow 按可用行宽处理"
     assert _preview("short") == "short"
     assert _preview("a\nb   c") == "a b c"  # 压平空白为单行
 

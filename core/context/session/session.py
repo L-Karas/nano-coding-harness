@@ -9,6 +9,9 @@ session_index.jsonl 每行一个会话元数据：
 SessionManager 是消息状态的唯一 owner：load/update/add 以 Message 为货币，JSON 只出现在
 _read/_write 文件边界；current_session 只读，reset() 是唯一的「清空当前会话」入口（ADR-0006）。
 
+会话标题保存完整内容（不截断，长度随消息）：普通会话取首条非合成用户消息，fork 会话取
+``[Fork] `` + 分叉点消息；显示端的压平与截断由渲染负责（ADR-0006）。
+
 请求上下文记录（ADR-0018）：会话文件首行可有一条 ``{"type": "request_context", ...}`` 记录，保存
 最近一次模型请求的 system prompt / 工具 schema / 模型参数（``save_request_context``），供 ``/export``
 展示「模型实际收到的内容」；内容未变化时不重写文件。加载时没有 ``role`` 键的记录行不进 messages。
@@ -26,8 +29,6 @@ from core.context.token import estimate_size
 from core.shared.logger import get_logger
 
 _LOGGER = get_logger(__name__)
-
-_TITLE_CHARS = 30  # 会话标题 / fork 标题的截断长度（fork 列表的预览宽度由 TUI 自持）
 
 
 def _get_timestamp() -> str:
@@ -48,20 +49,8 @@ def _get_session_id() -> str:
     return f"session-{datetime.now().strftime('%Y-%m-%d_%H-%M-%S')}-{uuid.uuid4().hex}.jsonl"
 
 
-def _title_truncate(text: str) -> str:
-    """按 _TITLE_CHARS 截断，超长加省略号。
-
-    Args:
-        text: 原始标题文本。
-
-    Returns:
-        截断后的标题。
-    """
-    return text[:_TITLE_CHARS] + ("…" if len(text) > _TITLE_CHARS else "")
-
-
 def _fork_title(content: Any) -> str:
-    """fork 新会话标题："[Fork] " + 选中消息内容（content 数组取文本，压平空白后截断）。
+    """fork 新会话标题："[Fork] " + 选中消息内容（content 数组取文本，完整内容）。
 
     Args:
         content: 选中消息的内容。
@@ -69,7 +58,7 @@ def _fork_title(content: Any) -> str:
     Returns:
         新会话标题。
     """
-    return "[Fork] " + _title_truncate(" ".join(content_text(content).split()))
+    return "[Fork] " + content_text(content)
 
 
 @dataclass
@@ -136,7 +125,7 @@ class SessionManager:
         text = content_text(content)
         if is_synthetic_content(text):
             return
-        session.title = _title_truncate(text)
+        session.title = text
 
     def add_message(self, message: Message | dict) -> bool:
         """新增并保存消息（dict 会在入口归一为 Message），若当前会话不存在，则创建新会话。
@@ -341,8 +330,8 @@ class SessionManager:
     def fork_session(self, message_id: str) -> Session | None:
         """从当前会话中信息 id 为 message_id 处分叉出新会话。
 
-        新会话消息 = 该消息之前的前缀，标题 = "[Fork] " + 该消息内容（截断长度见
-        _TITLE_CHARS）。选中首条消息（前缀为空）时不建文件、不写索引，等首条消息落盘时再建。
+        新会话消息 = 该消息之前的前缀，标题 = "[Fork] " + 该消息内容（完整内容，见 _fork_title）。
+        选中首条消息（前缀为空）时不建文件、不写索引，等首条消息落盘时再建。
 
         Args:
             message_id: 作为分叉点的消息 id。

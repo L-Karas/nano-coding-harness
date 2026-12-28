@@ -38,6 +38,17 @@ def test_session_title_set_by_first_user_message_and_then_fixed(session_manager)
     assert rows[0]["title"] == "first", "落盘索引中的标题须为首条用户消息确定的固定标题"
 
 
+def test_session_title_saves_full_content_without_truncation(session_manager):
+    """标题保存完整内容（不截断）；显示端的截断由渲染按可用宽度处理。"""
+    content = "a" * 50 + "\n" + "b" * 40
+    session_manager.add_message({"role": "user", "content": content})
+
+    assert session_manager.session_map[session_manager.current_session].title == content
+    rows = [json.loads(line) for line in config.PATHS.SESSION_INDEX_FILE.read_text(encoding="utf-8").splitlines()
+            if line.strip()]
+    assert rows[0]["title"] == content, "落盘索引中的标题须为首条用户消息的完整内容"
+
+
 def test_synthetic_first_user_message_does_not_lock_title(session_manager):
     session_manager.add_message({"role": "user", "content": "<compacted_messages>\nsummary\n</compacted_messages>"})
     session_manager.add_message({"role": "user", "content": "real request"})

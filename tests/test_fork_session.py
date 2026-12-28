@@ -1,10 +1,9 @@
 """fork 链路（/fork 依赖）：load_user_messages 只取用户消息；fork_session 取选中消息之前的
-前缀并落盘（重读不丢历史）、排除选中消息、标题 "[Fork] "+内容（_TITLE_CHARS 截断）；
+前缀并落盘（重读不丢历史）、排除选中消息、标题 "[Fork] "+内容（压平空白、不截断，截断在渲染侧）；
 选中首条消息（前缀为空）不建会话文件/索引；未知 id 返回 None 且不动当前会话。"""
 import json
 
 import core.config as config
-from core.context.session.session import _TITLE_CHARS as MESSAGE_PREVIEW_CHARS
 
 
 def _seed(session_manager, contents):
@@ -112,16 +111,15 @@ def test_fork_session_picked_from_list_loads_history(session_manager):
     assert [m.content for m in picked.messages] == ["u1", "a1"], "选中 fork 会话应渲染其落盘历史"
 
 
-def test_fork_session_title_truncates_and_flattens(session_manager):
-    content = "y" * 10 + "\n" + "x" * (MESSAGE_PREVIEW_CHARS + 5)
+def test_fork_session_title_keeps_full_content(session_manager):
+    content = "y" * 10 + "\n" + "x" * 50
     messages = _seed(session_manager, [
         {"role": "user", "content": "u1"},
         {"role": "assistant", "content": "a1"},
         {"role": "user", "content": content},
     ])
     forked = session_manager.fork_session(messages[2].id)
-    flat = "y" * 10 + " " + "x" * (MESSAGE_PREVIEW_CHARS + 5)
-    assert forked.title == "[Fork] " + flat[:MESSAGE_PREVIEW_CHARS] + "…"
+    assert forked.title == "[Fork] " + content, "fork 标题保存所选消息完整内容（不压平、不截断）"
 
 
 def test_fork_session_unknown_id_returns_none_and_keeps_current(session_manager):

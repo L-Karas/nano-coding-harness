@@ -50,7 +50,7 @@ def test_skill_invocation_sets_title_and_is_forkable(session_manager):
     ]
 
 
-def test_fork_title_flattens_array_content(session_manager):
+def test_fork_title_keeps_array_content_text(session_manager):
     session_manager.new_session()
     session_manager.add_message({"role": "user", "content": "first"})
     session_manager.add_message({"role": "user",
@@ -60,7 +60,7 @@ def test_fork_title_flattens_array_content(session_manager):
     forked = session_manager.fork_session(messages[1].id)
 
     assert forked is not None
-    assert forked.title == "[Fork] look at this shot"
+    assert forked.title == "[Fork] look at\nthis shot", "content 数组取文本 part 的完整内容（不压平、不截断）"
 
 
 def test_array_user_content_sets_title(session_manager):

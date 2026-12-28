@@ -268,11 +268,34 @@ class _InstantTabs(Tabs):
         super()._highlight_active(False)
 
 
+def _one_line(text: str, max_cells: int | None = None) -> str:
+    """把文本压平空白成单行；给 max_cells 时按显示宽度截断（超长以 … 结尾，总宽不超过 max_cells）。
+
+    存储的会话标题是完整内容（可能多行 / 超长），显示端的压平与截断统一走这里。
+
+    Args:
+        text: 原始文本。
+        max_cells: 单行最大显示宽度（cell，含省略号）；None 表示只压平不截断。
+
+    Returns:
+        压平（并按需截断）后的单行文本。
+    """
+    flat = " ".join(text.split())
+    if max_cells is None or cell_len(flat) <= max_cells:
+        return flat
+    if max_cells < 1:
+        return ""
+    line = Text(flat)
+    line.truncate(max_cells, overflow="ellipsis")
+    return line.plain
+
+
 class _SessionRow:
     """会话列表项：标题靠左、(current session) 随后、时间戳顶到行最右。
 
-    OptionList 无法表达右对齐列，故按渲染时给到的实际行宽自排版；空间不足时标题按剩余
-    宽度截断（…），(current) 标记仅在剩余空间足够时追加，时间戳保持完整。"""
+    OptionList 无法表达右对齐列，故按渲染时给到的实际行宽自排版；存储的标题是完整内容
+    （可能很长 / 多行）：构造时压平空白成单行，渲染时空间不足再按剩余宽度截断（…），
+    (current) 标记仅在剩余空间足够时追加，时间戳保持完整。"""
 
     _TITLE_STYLE = "#f8fafc"
     _MARK_STYLE = "#34d399"
@@ -288,18 +311,19 @@ class _SessionRow:
         """初始化会话行。
 
         Args:
-            title: 会话标题。
+            title: 会话标题（完整内容；构造时压平空白成单行）。
             current: 是否为当前会话。
             timestamp: 时间戳文本。
         """
-        self._title = title
+        self._title = _one_line(title)
         self._current = current
         self._timestamp = timestamp
 
-    def __rich_measure__(self, options: ConsoleOptions) -> Measurement:
+    def __rich_measure__(self, console: Console, options: ConsoleOptions) -> Measurement:
         """计算自然宽度。
 
         Args:
+            console: Rich 控制台。
             options: Rich 控制台选项。
 
         Returns:
@@ -359,15 +383,15 @@ class _ListPickerScreen(ModalScreen[Any]):
     _query = ""  # casefold 后的搜索词；无搜索栏的屏恒空（子串匹配全过）
 
     def _match(self, name: str) -> bool:
-        """判断名称是否匹配当前搜索词。
+        """判断名称是否匹配当前搜索词（名称与查询都先压平空白成单行，与列表渲染一致）。
 
         Args:
             name: 待匹配名称。
 
         Returns:
-            当前搜索词是否为 name 的子串；未输入 / 无搜索栏时恒 True。
+            压平后的当前搜索词是否为压平后的 name 子串；未输入 / 无搜索栏时恒 True。
         """
-        return self._query in name.casefold()
+        return _one_line(self._query) in _one_line(name).casefold()
 
     def compose(self) -> ComposeResult:
         """组装标题、可选搜索栏、列表与提示行。

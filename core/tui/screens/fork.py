@@ -8,22 +8,18 @@ from textual.widgets import OptionList
 from textual.widgets.option_list import Option
 
 from core.context.message import content_text
-from core.tui.screens.base import _ListPickerScreen, _SessionRow, _rebuild_options
-
-_FORK_PREVIEW_CHARS = 30  # fork 列表预览宽度（存储侧的标题截断长度由 session 自持）
-
+from core.tui.screens.base import _ListPickerScreen, _SessionRow, _one_line, _rebuild_options
 
 def _preview(content: Any) -> str:
-    """生成消息预览。
+    """生成消息预览：压平空白成单行（不截断，截断交给 _SessionRow 按可用行宽处理）。
 
     Args:
         content: 消息内容；数组只取文本 part。
 
     Returns:
-        压平空白后的前 _FORK_PREVIEW_CHARS 个字符；超长追加 …。
+        压平空白后的完整单行文本。
     """
-    text = " ".join(content_text(content).split())
-    return text[:_FORK_PREVIEW_CHARS] + ("…" if len(text) > _FORK_PREVIEW_CHARS else "")
+    return _one_line(content_text(content))
 
 
 class ForkScreen(_ListPickerScreen):

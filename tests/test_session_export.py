@@ -140,6 +140,16 @@ def test_build_export_header_and_stats():
     assert "duration" not in html.lower() and "耗时" not in html
 
 
+def test_build_export_truncates_long_title_at_render():
+    """存储的会话标题是完整内容：导出页 <h1> 与 <title> 渲染时压平空白并按固定长度截断。"""
+    long_title = "first line\n" + "x" * 200
+    html = build_export(_session([_user("message-u1", "hi")], title=long_title))
+    shown = ("first line " + "x" * 200)[:80] + "…"
+    assert f"<h1>{shown}</h1>" in html
+    assert f"<title>{shown} — Session Export</title>" in html
+    assert "x" * 200 not in html, "完整标题不得直出页面标题"
+
+
 def test_assistant_usage_shown_per_message():
     usage = {"prompt_tokens": 1234, "completion_tokens": 56, "reasoning_tokens": 7, "total_tokens": 1297}
     html = build_export(_session([_assistant("message-a1", "hi", usage=usage)],
