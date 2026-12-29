@@ -190,22 +190,20 @@ def assistant_markdown(content: str) -> Block:
     return Block("assistant", strip_keycaps(content))
 
 
-def tool_call(tool_call_id: str, name: str, tool_args: Any,
-              max_lines: int = TOOL_ARGS_MAX_LINES) -> Block:
+def tool_call(tool_call_id: str, name: str, tool_args: Any) -> Block:
     """工具调用卡。
 
     Args:
         tool_call_id: 本次调用的 id，结果据此并回本卡；空串表示无法配对。
         name: 工具名。
         tool_args: 工具参数。
-        max_lines: 参数段折叠行数上限。
 
     Returns:
-        带 `Tool Call:` 固定头行的 tool 卡；参数段按 max_lines 折叠。
+        带 `Tool Call:` 固定头行的 tool 卡；参数段按 TOOL_ARGS_MAX_LINES 折叠。
     """
     first_line = Text.assemble(("Tool Call: ", "bold #fde68a"), (name, "bold white"), "\n")
     body, head_lines = _with_first_line(first_line, dim_body(format_args(tool_args)))
-    return Block("tool", body, max_lines=max_lines, head_lines=head_lines,
+    return Block("tool", body, max_lines=TOOL_ARGS_MAX_LINES, head_lines=head_lines,
                  tool_call_id=tool_call_id)
 
 
@@ -215,7 +213,6 @@ def tool_result(
     *,
     is_error: Optional[bool] = None,
     diff: Optional[list[tuple[str, int, str]]] = None,
-    max_lines: int = DEFAULT_MAX_LINES,
 ) -> Block:
     """工具结果卡（或并回调用卡的结果段）。
 
@@ -224,7 +221,6 @@ def tool_result(
         output: 工具输出。
         is_error: 是否为错误；省略时按输出前缀识别。
         diff: write / edit 的 diff 行；提供时与结果同卡渲染。
-        max_lines: 结果段（或 diff 段）折叠行数上限。
 
     Returns:
         result / error 卡；带 diff 时 diff 在前、超长可折叠，结果正文固定收尾（tail），
@@ -237,7 +233,7 @@ def tool_result(
     content = _diff_body(diff) if diff else dim_body(output_str)
     body, head_lines = _with_first_line(first_line, content)
     tail = dim_body(output_str) if diff else None
-    return Block("error" if failed else "result", body, max_lines=max_lines,
+    return Block("error" if failed else "result", body, max_lines=DEFAULT_MAX_LINES,
                  head_lines=head_lines, tail=tail, tool_call_id=tool_call_id)
 
 

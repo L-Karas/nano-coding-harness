@@ -62,8 +62,8 @@ def attach(app: ChatApp) -> Iterator[None]:
     try:
         yield
     finally:
-        _LOGGER.warning("[Interaction] pending ask cancelled on app unmount (answers deny/cancel)")
-        app.asks.cancel()  # App 退出/卸载：挂起询问按取消落地，等待线程不会永久阻塞
+        if app.asks.cancel():  # App 退出/卸载：挂起询问按取消落地，等待线程不会永久阻塞
+            _LOGGER.warning("[Interaction] pending ask auto-cancelled on app unmount (deny / cancel)")
         _APP = None
 
 
@@ -115,7 +115,6 @@ def render_tool_call(
     tool_call_id: str,
     tool_name: str,
     tool_args: Any,
-    max_lines: int = blocks.TOOL_ARGS_MAX_LINES,
     spin: bool = True,
 ) -> None:
     """渲染工具调用卡片；结果到达时按 id 并进同一张卡。
@@ -124,10 +123,9 @@ def render_tool_call(
         tool_call_id: 本次调用的 id，结果据此并回本卡；空串表示无法配对（不登记）。
         tool_name: 工具名。
         tool_args: 工具参数。
-        max_lines: 参数段折叠前最多显示的正文行数。
         spin: 等待结果期间是否在标题行前轮播 spinner；回放等静态场景传 False。
     """
-    block = blocks.tool_call(tool_call_id, tool_name, tool_args, max_lines=max_lines)
+    block = blocks.tool_call(tool_call_id, tool_name, tool_args)
     _exec(lambda app: app.board.add(block, spin=spin))
 
 
@@ -136,7 +134,6 @@ def render_tool_result(
     output: Any,
     is_error: bool | None = None,
     diff: list[tuple[str, int, str]] | None = None,
-    max_lines: int = blocks.DEFAULT_MAX_LINES,
 ) -> None:
     """渲染工具结果：并进对应调用的卡片，卡片样式改按结果（result / error）。
 
@@ -145,13 +142,11 @@ def render_tool_result(
         output: 工具输出。
         is_error: 是否为错误；省略时按输出前缀识别。
         diff: write / edit 的 diff 行；提供时与结果同卡渲染。
-        max_lines: 结果段（或 diff 段）折叠前最多显示的正文行数。
 
     带 diff 时 diff 在前、超长可折叠，结果固定收尾，不拆成两张卡片。结果段以固定首行
     `Tool Result:` 开头（样式同 `Tool Call:`），标题行不参与折叠。
     """
-    block = blocks.tool_result(tool_call_id, output, is_error=is_error, diff=diff,
-                               max_lines=max_lines)
+    block = blocks.tool_result(tool_call_id, output, is_error=is_error, diff=diff)
     _exec(lambda app: app.board.merge(block))
 
 

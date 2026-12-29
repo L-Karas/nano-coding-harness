@@ -12,7 +12,6 @@ from concurrent.futures import Future
 
 from core.tui.ask import AskKind, AskRequest
 from core.tui.footer import _FooterBar
-from core.tui.info_panel import _InfoPanel
 from core.tui.panels import _ChatBoard
 from core.tui.status import _StatusLine
 from core.tui.widgets import _ClarifyList, _CommandInput
@@ -41,7 +40,6 @@ def test_parts_returns_typed_widgets():
             assert isinstance(parts.prompt, _CommandInput)
             assert isinstance(parts.status, _StatusLine)
             assert isinstance(parts.footer, _FooterBar)
-            assert isinstance(parts.info, _InfoPanel)
             assert isinstance(parts.perm, OptionList)
             assert isinstance(parts.clarify, _ClarifyList)
             assert isinstance(parts.left, Vertical) and isinstance(parts.right, Vertical)

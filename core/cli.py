@@ -96,7 +96,7 @@ def main(default_mode: str = "prod") -> None:
     from core.config import PATHS
     from core.context.session import SESSION_MANAGER
     from core.shared.logger import get_logger  # 函数内 import：本模块顶层只允许标准库
-    from core.tui.ui_textual import run
+    from core.tui import run
 
     get_logger("cli").info(f"[CLI] mode={args.mode} root={PATHS.HARNESS_CONFIG_DIR} version={version()}")
 

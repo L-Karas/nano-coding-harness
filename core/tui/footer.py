@@ -133,24 +133,21 @@ class _FooterBar(Vertical):
     + 右下角模型状态，按实际行宽填隙对齐）。
 
     2s 自轮询（cwd / git 分支 / token / 阈值 / 审批模式可能被其它进程或回合改变）；宽度变化由 App 触发重算。
-    环境读取与 token 来源经构造参数注入，本部件不反向访问 App。"""
+    token 来源经构造参数注入，本部件不反向访问 App；环境快照每轮经 read_footer_env() 重读。"""
 
     def __init__(
         self,
         *,
-        env: Callable[[], FooterEnv] = read_footer_env,
-        session_tokens: Callable[[], int] = lambda: 0,
+        session_tokens: Callable[[], int],
         **kwargs: Any,
     ) -> None:
         """初始化页脚。
 
         Args:
-            env: 环境快照来源（默认一次读取全部字段）。
-            session_tokens: 当前会话 token 估算来源；未接 SessionManager 时恒 0。
+            session_tokens: 当前会话 token 估算来源。
             kwargs: 透传给 Vertical 的参数。
         """
         super().__init__(**kwargs)
-        self._env = env
         self._session_tokens = session_tokens
 
     def compose(self) -> ComposeResult:
@@ -171,7 +168,7 @@ class _FooterBar(Vertical):
 
     def refresh_data(self) -> None:
         """重新读取 cwd / 分支 / token / 阈值 / 审批模式 / 模型状态并更新三行。"""
-        env = self._env()
+        env = read_footer_env()
         label = f"{env.cwd} ({env.branch})" if env.branch else env.cwd
         self.query_one("#footer", Static).update(Text(label, no_wrap=True, style=_TEXT_STYLE))
 

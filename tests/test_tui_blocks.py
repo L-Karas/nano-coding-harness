@@ -34,11 +34,6 @@ def test_tool_call_keeps_brackets_literal():
     assert "bold" not in {span.style for span in block.body.spans}
 
 
-def test_tool_call_cap_is_overridable():
-    assert tool_call("c1", "t", {}).max_lines == TOOL_ARGS_MAX_LINES
-    assert tool_call("c1", "t", {}, max_lines=9).max_lines == 9
-
-
 def test_tool_result_infers_failure_and_keeps_merge_id():
     ok = tool_result("c1", "written")
     assert (ok.kind, ok.tool_call_id) == ("result", "c1")

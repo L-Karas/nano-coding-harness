@@ -124,7 +124,6 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         self,
         handle_query: Optional[Callable[[str], None]] = None,
         session_manager: Optional[SessionManager] = None,
-        banner: tuple[str, str] = (DEFAULT_TITLE, DEFAULT_SUBTITLE),
         on_interrupt: Optional[Callable[[], None]] = None,
         runtime: Any = None,
         runtime_state: RuntimeState = RUNTIME_STATE,
@@ -134,7 +133,6 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         Args:
             handle_query: 每轮消息回调；省略时接真实 agent 回合。
             session_manager: 会话管理器。
-            banner: 欢迎标题与副标题。
             on_interrupt: Esc 中断回调；省略时用 runtime.interrupt；
                 handle_query 省略时改用默认 agent 回合的 interrupt。
             runtime: agent 运行时；handle_query 省略时改用默认 agent 运行时。
@@ -149,7 +147,6 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         self._runtime = runtime
         self._runtime_state = runtime_state  # 右栏信息面板的数据源（测试可注入 fresh RuntimeState）
         self._manager = session_manager
-        self._banner = banner
         self.board = Board(lambda: self.parts.board, on_welcome=self._set_welcome)
         self.asks = AskState()  # 至多一个挂起询问（权限 / clarify 共用）
         self.ask_panel = AskPanel(self.parts, self.asks)  # 询问视图 → 部件（幂等 reconcile）
@@ -185,10 +182,9 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         Yields:
             主界面部件。
         """
-        title, subtitle = self._banner
         with Horizontal(id="main"):  # 左 4fr 聊天区 / 右 1fr 信息栏（比例见 app.css）
             with Vertical(id="left"):
-                yield _Welcome(title, subtitle)
+                yield _Welcome(DEFAULT_TITLE, DEFAULT_SUBTITLE)
                 yield _ChatBoard(id="chat", on_bottom=self.board.on_scrolled_to_bottom)
                 yield _ChatDock(id="dock", session_tokens=self._session_tokens)
             with Vertical(id="right", classes="-collapsed"):  # 默认折叠，三区非空时 right_panel.sync 自动展开
@@ -440,7 +436,6 @@ def _default_agent_turn() -> tuple[Callable[[str], None], Callable[[], None], An
 def run(
     handle_query: Optional[Callable[[str], None]] = None,
     session_manager: Any = None,
-    banner: tuple[str, str] = (DEFAULT_TITLE, DEFAULT_SUBTITLE),
     on_interrupt: Optional[Callable[[], None]] = None,
     runtime: Any = None,
 ) -> None:
@@ -449,7 +444,6 @@ def run(
     Args:
         handle_query: 每轮消息回调；省略时用真实 agent 回合。
         session_manager: 会话管理器；接入后 /new /sessions 可用。
-        banner: 欢迎标题与副标题。
         on_interrupt: Esc 中断回调；handle_query 省略时改用默认 agent 回合的 interrupt。
         runtime: agent 运行时；接入后 /compact 可用；handle_query 省略时改用默认运行时。
 
@@ -462,7 +456,6 @@ def run(
     app = ChatApp(
         handle_query=handle_query,
         session_manager=session_manager,
-        banner=banner,
         on_interrupt=on_interrupt,
         runtime=runtime,
     )

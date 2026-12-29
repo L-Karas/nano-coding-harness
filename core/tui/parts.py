@@ -12,7 +12,6 @@ from textual.containers import Vertical
 from textual.widgets import OptionList, Static
 
 from core.tui.footer import _FooterBar
-from core.tui.info_panel import _InfoPanel
 from core.tui.panels import _ChatBoard
 from core.tui.status import _StatusLine
 from core.tui.widgets import _ClarifyList, _CommandInput
@@ -86,15 +85,6 @@ class Parts:
             »/« 字形部件。
         """
         return self._app.query_one("#info-tab-glyph", Static)
-
-    @property
-    def info(self) -> _InfoPanel:
-        """右栏信息面板（#info-panel）。
-
-        Returns:
-            Todos / Background Tasks / Subagents 分区。
-        """
-        return self._app.query_one("#info-panel", _InfoPanel)
 
     @property
     def perm(self) -> OptionList:

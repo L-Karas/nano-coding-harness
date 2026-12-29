@@ -59,18 +59,17 @@ class _ChatBoard(VerticalScroll):
 
     def __init__(
         self,
-        *children: Any,
-        on_bottom: Callable[[], None] | None = None,
+        *,
+        on_bottom: Callable[[], None],
         **kwargs: Any,
     ) -> None:
         """初始化画板。
 
         Args:
-            children: 透传给 VerticalScroll 的子部件。
-            on_bottom: 滚动位置到达（或越过）底边时的回调；None 表示不通知。
+            on_bottom: 滚动位置到达（或越过）底边时的回调。
             kwargs: 透传给 VerticalScroll 的其余参数。
         """
-        super().__init__(*children, **kwargs)
+        super().__init__(**kwargs)
         self._on_bottom = on_bottom
 
     def watch_scroll_y(self, old_value: float, new_value: float) -> None:
@@ -84,7 +83,7 @@ class _ChatBoard(VerticalScroll):
         （new_value < old_value），那不是用户滚回底部，不能触发窗口收敛。
         """
         super().watch_scroll_y(old_value, new_value)
-        if self._on_bottom is not None and new_value >= self.max_scroll_y > old_value:
+        if new_value >= self.max_scroll_y > old_value:
             self._on_bottom()
 
     def set_reactive(self, reactive: Any, value: Any) -> None:
@@ -108,15 +107,15 @@ class _ChatDock(Vertical):
     候选 OptionList 默认隐藏，由 _CommandInput 按 id 整批重建；同刻至多一组可见。
     token 来源由 App 注入页脚，页脚不反向访问 App。"""
 
-    def __init__(self, *, session_tokens: Any = None, **kwargs: Any) -> None:
+    def __init__(self, *, session_tokens: Callable[[], int], **kwargs: Any) -> None:
         """初始化停靠区。
 
         Args:
-            session_tokens: 当前会话 token 来源（传给页脚）；None 表示恒 0。
+            session_tokens: 当前会话 token 来源（传给页脚）。
             kwargs: 透传给 Vertical 的参数。
         """
         super().__init__(**kwargs)
-        self._session_tokens = session_tokens or (lambda: 0)
+        self._session_tokens = session_tokens
 
     def compose(self) -> ComposeResult:
         """组装状态行、候选列表、交互列表、输入条与页脚。
