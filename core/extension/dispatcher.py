@@ -1,15 +1,26 @@
-"""扩展事件派发器：按阶段排序调用，支持短路、异步、决定票与 fail-open/fail-closed。"""
+"""扩展事件派发器：按阶段排序调用，逐票裁决并渲染确认卡，支持短路、异步与 fail-open/fail-closed。
+
+决定票的裁决与 TUI 渲染都在本模块完成：扩展只登记票（`ctx.decide`），
+确认卡经 `core.interaction.ask_permission` 弹出，扩展内部不得自行渲染。
+每个回调执行完立刻裁决它投出的票，票按登记顺序依次处理（allow 直接通过、
+ask 弹确认卡、deny 直接拒绝），不做跨扩展的静默合并。
+"""
 import copy
 import inspect
 from dataclasses import dataclass
 from typing import Callable, Iterable
 
-from core.extension.context import BeforeToolContext
+from core import interaction
+from core.config import CONFIGMANAGER
+from core.extension.context import BeforeToolContext, Decision
 from core.extension.events import EventSpec, spec_for
 from core.extension.protocol import Registration, STAGE_ORDER, validate_registration
 from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
+
+# 确认卡调用摘要按工具区分（与工具卡参数行同构）：terminal → command，文件工具 → path
+_FILE_TOOLS = ("read_file", "write_file", "edit_file")
 
 
 @dataclass
@@ -172,6 +183,10 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
     """按 user → observer → gate 顺序调用事件回调，原地修改 ctx；普通回调异常只影响自身，
     fail_closed 回调（仅 before_tool）抛错时置 blocked 并短路后续回调。
 
+    before_tool 的票在**每个回调执行完**立刻裁决（`allow` 通过、`ask` 弹确认卡、
+    `deny` 直接拒绝），已被拦截后不再弹卡但后续回调照常执行。`approval_mode` 为
+    `Yolo` 时只保留内置地板的硬拦截，任何票都不裁决。
+
     被禁用模块的回调不参与派发；禁用集合只记录外部扩展的模块名（`nano_extension_` 前缀），
     内置模块始终参与派发。
 
@@ -195,13 +210,11 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
         and is_module_enabled(handler.module_name)
     ]
     handlers.sort(key=lambda handler: STAGE_ORDER[handler.stage])
+    # Yolo 只保留内置地板的硬拦截：任何票都不裁决（票仍记录在 ctx.decisions）
+    votes_enabled = spec.decisions and str(CONFIGMANAGER.config.approval_mode) != "Yolo"
 
     for handler in handlers:
-        if spec.decisions and handler.stage == "gate":
-            # 每个 gate 回调前都作废旧票：前一个 gate 回调也可能改写参数。
-            _drop_stale_decisions(ctx)
-
-        before = _decision_count(ctx) if spec.decisions else 0
+        before = len(ctx.decisions) if spec.decisions else 0
         before_args = copy.copy(getattr(ctx, "args", None))
         try:
             result = handler.callback(ctx)
@@ -212,7 +225,7 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
                 f"[Extension] {handler.module_name}:{_callback_name(handler.callback)} failed at {event}")
             # 异常 = 该回调弃权：回滚本次调用新登记的票，不能让崩溃回调的半票进入裁决。
             if spec.decisions:
-                _rollback_decisions(ctx, before)
+                ctx.decisions.rollback_from(before)
             if handler.fail_closed:
                 _LOGGER.error(f"[Extension Dispatch] fail-closed block event={event} "
                               f"handler={handler.module_name}:{_callback_name(handler.callback)} "
@@ -220,21 +233,25 @@ async def dispatch(event: str, ctx: object, *, include_external: bool = True) ->
                 ctx._set_blocked(f"Permission check failed: {type(exc).__name__}")
                 break
             continue
-        if spec.decisions:
-            _commit_decisions(ctx, handler.module_name, before)
+        vote = _commit_vote(ctx, handler.module_name, before) if spec.decisions else None
         _LOGGER.debug(
             f"[Extension Dispatch] ok event={event} "
             f"handler={handler.module_name}:{_callback_name(handler.callback)} "
-            f"decisions_added={_decision_count(ctx) - before if spec.decisions else 0} "
+            f"decisions_added={int(vote is not None)} "
             f"args_changed={getattr(ctx, 'args', None) != before_args}")
+        if vote is not None and not votes_enabled:
+            _LOGGER.info(f"[Extension Vote] skipped approval_mode=Yolo event={event} "
+                         f"source={vote.source} action={vote.action} "
+                         f"reason={preview(vote.reason)}")
+        elif vote is not None:
+            _handle_vote(ctx, vote)
         if spec.stop_field and getattr(ctx, spec.stop_field, False):
             _LOGGER.info(f"[Extension Dispatch] short-circuit event={event} "
                          f"by={handler.module_name}:{_callback_name(handler.callback)} "
-                         f"field={spec.stop_field} "
-                         f"reason={preview(getattr(ctx, 'block_reason', '') or getattr(ctx, 'abort_reason', ''))}")
+                         f"field={spec.stop_field}")
             break
-    if spec.decisions:
-        _drop_stale_decisions(ctx)
+    if spec.decisions and votes_enabled:
+        _log_conflict(ctx)
     _normalize(ctx, spec)
 
 
@@ -250,59 +267,121 @@ def _callback_name(callback: Callable) -> str:
     return getattr(callback, "__name__", str(callback))
 
 
-def _decision_count(ctx: BeforeToolContext) -> int:
-    """返回当前决定票数量。
-
-    Args:
-        ctx: before_tool 事件上下文。
-
-    Returns:
-        当前票数。
-    """
-    return len(ctx.decisions)
-
-
-def _rollback_decisions(ctx: BeforeToolContext, before: int) -> None:
-    """丢弃一次失败回调新增的票。
-
-    Args:
-        ctx: before_tool 事件上下文。
-        before: 回调开始前的票数。
-    """
-    ctx.decisions.rollback_from(before)
-
-
-def _commit_decisions(ctx: BeforeToolContext, module_name: str, before: int) -> None:
-    """把本次回调新增的票归一：只保留最后一条，并记录来源与参数快照。
+def _commit_vote(ctx: BeforeToolContext, module_name: str, before: int) -> Decision | None:
+    """收敛本次回调新增的票（至多一张，取最严）并写入来源，返回该票。
 
     Args:
         ctx: before_tool 事件上下文。
         module_name: 回调来源模块名。
         before: 回调开始前的票数。
+
+    Returns:
+        本次回调产出的决定票；没投票时返回 None。
     """
     decisions = ctx.decisions
-    if len(decisions) <= before:
-        return
-    try:
-        args_snapshot = copy.deepcopy(ctx.args)
-    except Exception:
-        _LOGGER.exception(
-            f"[Extension Ballot] decision args snapshot failed, vote dropped module={module_name}")
-        decisions.rollback_from(before)
-        return
-    decisions.commit_from(before, module_name, args_snapshot)
+    cast = list(decisions)[before:]
+    if not cast:
+        return None
+    if len(cast) > 1:
+        _LOGGER.warning(
+            f"[Extension Vote] handler cast {len(cast)} votes, converged to strictest "
+            f"module={module_name} votes={[(vote.action, preview(vote.reason)) for vote in cast]}")
+    decisions.commit_from(before, module_name)
+    return list(decisions)[before]
 
 
-def _drop_stale_decisions(ctx: BeforeToolContext) -> None:
-    """作废基于旧参数作出的决定票；参数被后续回调改写时不再参与裁决。
+def _handle_vote(ctx: BeforeToolContext, vote: Decision) -> None:
+    """裁决一张票：allow 通过、ask 弹确认卡、deny 直接拒绝。
+
+    已被拦截时票只记日志：不再弹确认卡，后面的 allow 也不改变已确定的拦截。
+
+    Args:
+        ctx: before_tool 事件上下文。
+        vote: 待裁决的决定票。
+    """
+    if ctx.blocked:
+        _LOGGER.info(f"[Extension Vote] ignored (already blocked) tool={ctx.tool_name} "
+                     f"source={vote.source} action={vote.action} "
+                     f"reason={preview(vote.reason)}")
+        return
+    if vote.action == "allow":
+        _LOGGER.info(f"[Extension Vote] allow tool={ctx.tool_name} "
+                     f"source={vote.source} reason={preview(vote.reason)}")
+    elif vote.action == "deny":
+        _LOGGER.info(f"[Extension Vote] deny tool={ctx.tool_name} "
+                     f"source={vote.source} reason={preview(vote.reason)} "
+                     f"detail_lines={len(vote.details)}")
+        ctx._set_blocked(_deny_reason(vote))
+    else:
+        _ask(ctx, vote)
+
+
+def _deny_reason(vote: Decision) -> str:
+    """拒绝票写入 ctx.blocked 的文案（模型可见）：reason 与触发数据逐行拼接。
+
+    Args:
+        vote: deny 票。
+
+    Returns:
+        拦截文案。
+    """
+    lines = [f"Permission denied: {vote.reason}" if vote.reason else "Permission denied"]
+    lines.extend(vote.details)
+    return "\n".join(lines)
+
+
+def _ask(ctx: BeforeToolContext, vote: Decision) -> None:
+    """ask 票：经 UI 端口渲染确认卡，用户拒绝则写入统一的拦截文案。
+
+    Args:
+        ctx: before_tool 事件上下文。
+        vote: ask 票。
+    """
+    summary = _call_summary(ctx.tool_name, ctx.args)
+    details = [f"source: {vote.source}", *vote.details]
+    if summary not in details:  # 文件工具的规则票 details 就是它自己的 `path:` 行，不重复展示
+        details.append(summary)
+    answer = interaction.ask_permission(vote.reason or f"Decision from {vote.source}", details)
+    allowed = answer.strip().lower() in ("y", "yes")
+    _LOGGER.info(f"[Extension Vote] ask tool={ctx.tool_name} source={vote.source} "
+                 f"reason={preview(vote.reason)} answered={'yes' if allowed else 'no'} "
+                 f"detail_lines={len(details)}")
+    if not allowed:
+        _LOGGER.info(f"[Extension Vote] blocked by user tool={ctx.tool_name} "
+                     f"summary={preview(summary)}")
+        ctx._set_blocked("Permission denied by user")
+
+
+def _call_summary(tool_name: str, args: object) -> str:
+    """确认卡的调用摘要：terminal / 文件工具与工具卡参数行同构
+    （`command: <命令原文>` / `path: <路径>`），其余回显参数。
+
+    Args:
+        tool_name: 工具名。
+        args: 工具参数。
+
+    Returns:
+        单行调用摘要。
+    """
+    if isinstance(args, dict):
+        if tool_name == "terminal":
+            return f"command: {args.get('command', '')}"
+        if tool_name in _FILE_TOOLS:
+            return f"path: {args.get('path', '')}"
+    return f"{tool_name}: {args}"
+
+
+def _log_conflict(ctx: BeforeToolContext) -> None:
+    """整次调用的票动作不一致时写一条 WARNING；只留诊断痕迹，不改变裁决。
 
     Args:
         ctx: before_tool 事件上下文。
     """
-    dropped = ctx.decisions.drop_stale(ctx.args)
-    if dropped:
-        _LOGGER.warning(
-            f"[Extension Ballot] dropped {dropped} stale decision(s) ctx={type(ctx).__name__}")
+    votes = list(ctx.decisions)
+    if len({vote.action for vote in votes}) <= 1:
+        return
+    _LOGGER.warning(f"[Extension Vote] conflict tool={ctx.tool_name} "
+                    f"votes={[(vote.source, vote.action, preview(vote.reason)) for vote in votes]}")
 
 
 def _normalize(ctx: object, spec: EventSpec) -> None:

@@ -13,6 +13,9 @@ ACTIONS: tuple[str, ...] = ("allow", "ask", "deny")
 # 阶段排序：声明顺序即派发顺序（user → observer → gate）
 STAGE_ORDER = {stage: index for index, stage in enumerate(STAGES)}
 
+# 动作严重度：数值越小越严（deny > ask > allow）；同一回调多票与规则多条命中共用这一顺序
+ACTION_SEVERITY = {"deny": 0, "ask": 1, "allow": 2}
+
 
 @dataclass(frozen=True)
 class Registration:

@@ -1,11 +1,14 @@
 # 权限策略
 
-每次工具调用先由**内置权限扩展**在 `before_tool` 的 `gate` 阶段统一裁决，再决定是否执行。
-判定按三层依次进行：
+工具调用是否放行由**决定票**裁决：内置权限扩展与外部扩展各自投出 `allow` / `ask` / `deny`
+一票，`core.extension.dispatcher` 在投出票的那个回调执行完后立刻裁决。扩展（含内置）内部
+不做任何渲染，确认卡统一由派发器弹出。
+
+判定分三层：
 
 1. **地板（floor）**：仅 `terminal`。硬编码规则分两类（模式表在 `permission_patterns.py`），
-   命中即拒绝，不询问、不可被规则或扩展票覆盖；匹配大小写不敏感，匹配前把 tab 与连续空格
-   归一为单空格。
+   命中即由权限门直接写入 `blocked` 的**硬拦截**（不是票，不受裁决顺序与 `approval_mode`
+   影响）；匹配大小写不敏感，匹配前把 tab 与连续空格归一为单空格。
    - `DENY_LIST`：灾难子串，命令任意位置命中即拒绝。清根只匹配根目录本身
      （`rm -rf /tmp/foo` 降为确认卡）；此外包括 `--no-preserve-root`、`> /dev/<块设备>`、
      结构匹配的 fork bomb。
@@ -16,44 +19,57 @@
      因此 `echo sudo`、`man reboot` 不再被硬拒；wrapper 调用（`env`/`nice`/`xargs sudo`）
      与 `sh -c 'sudo ...'` 内层这类非命令位写法不再单独覆盖（灾难后果仍由清根等子串兜底）。
    子串条目首尾为字母或数字时要求单词边界（`sudo` 不命中 `sudoku`）。
-2. **用户表态（votes）**：用户规则文件（规则层内部先按「deny > ask > allow，同 severity 取
-   文件内靠后一条」收敛为最多一票）+ 代码扩展的决定票（每个回调最多一票）。动作全部相同 →
-   采用该动作；动作不一致（规则 vs 扩展、扩展 vs 扩展）→ **弹确认卡由用户当场决定**，
-   不静默选边。
-3. **默认层（defaults）**：没有任何用户表态时生效。默认层受 `approval_mode` 控制：
+2. **规则票**：用户规则文件命中时产出一票（规则层内部先按「deny > ask > allow，同 severity 取
+   文件内靠后一条」收敛为最多一票）。
+3. **默认层票（defaults）**：没有规则命中时产出。默认层受 `approval_mode` 控制：
    - `Manual`（默认）：`terminal` 命中危险命令模式（删除类、系统目录重定向（含 `>/etc`
      粘连写法）、递归 chmod/chown、世界可写 chmod、强杀进程、`git reset --hard` /
      `git clean -fd` / 强推、`crontab -r`、`curl | sh` / `| python3` 等管道执行、`dd` 等）
-     或命令中显式引用了工作目录之外的路径 → 询问；文件工具路径越界 → 询问；否则允许。
+     或命令中显式引用了工作目录之外的路径 → 投 `ask` 票；文件工具路径越界 → 投 `ask` 票；
+     否则不投票（放行）。
    - `LLM` / `Decision Model` 尚未实现，暂按 `Manual` 处理。
    `approval_mode` 每次裁决实时读取，设置窗落盘后即生效。越界扫描是尽力而为的文本解析：
    变量拼接、`sh -c` 内层脚本与粘连 flag（`-o/tmp/x`）不覆盖。
 
-`approval_mode` 为 `Yolo` 时**只执行地板校验**：规则层 / 扩展表态与默认层整体跳过。
+## 票的裁决
+
+每个回调执行完，派发器立刻处理它刚投的票（每个回调一次事件至多一票，多票按
+deny > ask > allow 收敛并记 WARNING）：
+
+- `allow`：直接通过，不询问。
+- `ask`：经 `core.interaction.ask_permission` 弹确认卡；用户答 `y` / `yes` → 通过，
+  其余（含无 UI 的 headless 场景）→ 拒绝，结果 `Permission denied by user`。
+- `deny`：直接拒绝，结果 `Permission denied: <reason>`（票的 `details` 逐行附在后面）。
+
+票**按登记顺序依次处理，不做静默合并**：各扩展与规则/默认层的票互不抵消，依次生效；
+一旦被拒（`deny` 票或确认卡答 no），`ctx.blocked` 锁定第一次的原因，后续回调照常执行、
+票照常登记，但不再弹确认卡，后面的 `allow` 不翻案。已有票的动作不一致时只在派发末尾记一条
+WARNING（不弹冲突卡）。
+
+`approval_mode` 为 `Yolo` 时**只执行地板校验**：派发器不裁决任何票（规则票 / 扩展票 / 默认层
+票都被跳过，`dispatcher.log` 记一条 INFO），权限门也不产出规则票与默认层票。
 该模式即「完全相信 LLM 的输出结果」——`.nano-harness/.permissions.json` 的规则与扩展的
 `decide` / `block` 票在此模式下都不再生效。
 
 越界判定的基准是**调用方工作目录**：即 `BeforeToolContext.cwd`（`ToolContext.cwd`），
 主代理为 `WORKDIR`，子代理为其 `working_directory`（缺省与主代理一致）。
 
-默认层与冲突裁决共用同一张确认卡：用户答 `y` / `yes` → 允许，其余（含无 UI 的 headless 场景）
-→ 拒绝。冲突卡会列出各方来源（规则 pattern；`external_directory` 命中显示标题
-`Access outside working directory:` / 扩展模块名及其 reason）、规则层带来的越界路径清单
-与最终命令或路径。确认文本（原因 / 冲突标题）样式不变；触发数据（冲突来源清单、越界路径
-清单、`command: <命令原文>` / `path: <路径>`）按工具卡正文样式（dim）着色；越界路径清单
-最多展示三条，其余记为 `- ... and N more`。规则命中 `external_directory` 时与默认层同格式：
-确认文本只留标题，触发数据（terminal 为越界路径清单，文件工具为 `path: <路径>` 行）进 details。
+确认卡统一由派发器组装：问题取票的 `reason`（空则 `Decision from <票来源>`），触发数据段落
+第一行为 `source: <票来源>`（规则票与默认层票为 `builtin:permission`，外部扩展为
+`nano_extension_<名字>`），其后是该票的 `details` 与调用摘要（`command: <命令原文>` /
+`path: <路径>`，其余工具为 `<工具名>: <参数>`）。`details` 承载越界路径清单（最多三条，
+其余记为 `- ... and N more`）等触发数据，按工具卡正文样式（dim）着色；规则命中
+`external_directory` 时与默认层同格式：确认文本只留标题
+`Access outside working directory:`，路径清单进 `details`。
 
 | 场景 | 结果 |
 | --- | --- |
-| 地板命中（无论规则/扩展投什么票） | 拒绝 |
-| 只有规则命中或只有扩展表态 | 采用该表态 |
-| 同一次调用命中多条规则 | 按 deny > ask > allow；同 severity 取文件内靠后一条 |
-| 规则与扩展动作相同 | 采用该动作 |
-| 规则与扩展动作不同 / 扩展之间动作不同 | 弹确认卡 |
-| 有用户表态且动作一致，默认层持不同动作 | 采用用户表态（默认层不参与） |
-| 无任何用户表态 | 默认层：`Manual` 下破坏性 / 越界 → 询问 |
-| `approval_mode` 为 `Yolo` | 只执行地板：规则、扩展表态与默认层全部跳过 |
+| 地板命中（无论规则/扩展投什么票） | 硬拦截 |
+| 同一次调用命中多条规则 | 规则层内部按 deny > ask > allow；同 severity 取文件内靠后一条，产出一票 |
+| 扩展投 `allow`、默认层命中破坏性命令 | 扩展票通过后默认层票照常弹出确认卡（依次处理，不互相抑制） |
+| 扩展投 `deny`、规则投 `allow` | 扩展票先被裁决为拒绝；后续规则票只登记，不再弹卡也不翻案 |
+| 多个扩展各自投票 | 按注册顺序逐票处理（`allow` 通过、`ask` 弹卡、`deny` 拒绝） |
+| `approval_mode` 为 `Yolo` | 只执行地板：任何票都不裁决、不弹卡 |
 
 ## 规则文件
 
@@ -138,16 +154,21 @@ def trust_git_status(ctx):
         ctx.decide("allow", "只读命令")
 ```
 
-- `ctx.decide(action, reason="")`：登记一票，`action ∈ {allow, ask, deny}`；非法值抛
-  `ValueError`（该回调按失败处理，票丢弃）。`ctx.decisions` 是受控票箱，直接追加非
-  `Decision` 对象会抛 `TypeError`，请只使用 `decide()` / `deny()`。
-- `ctx.deny(reason)` 登记一票拒绝；`ctx.block(reason)` 是它的旧别名。二者都**是拒绝表决，
-  不是硬拦截**：与 allow 规则/扩展票同时出现时改为弹确认卡，而不是直接拦死。
-- 同一回调多次 `decide` 以最后一次为准；票来源由派发器自动标注（外部扩展
-  `nano_extension_<名字>`，内置 `builtin:permission`），用于冲突卡与日志。
-- **票与参数一致性**：回调结束时对参数做快照；若后续回调改写了参数，该票作废（记日志）并视为
-  弃权。权限门永远按最终参数判定。
-- 决定票不短路事件派发；`blocked` 由权限门在裁决后写入，此后剩余回调不再执行。
+- `ctx.decide(action, reason="", details=())`：登记一票，`action ∈ {allow, ask, deny}`，`details`
+  是该票的触发数据段落（一行一条，进确认卡与拒绝文案）。非法 `action` 抛 `ValueError`、
+  `details` 传字符串抛 `TypeError`（该回调按失败处理，票丢弃）。`ctx.decisions` 是受控票箱，
+  直接追加非 `Decision` 对象会抛 `TypeError`，请只使用 `decide()` / `deny()`。
+- `ctx.deny(reason, details)` 登记一票拒绝；`ctx.block(reason, details)` 是它的旧别名。
+  二者都**是拒绝表决，不是硬拦截**，由派发器在回调结束后立刻裁决。
+- 一个回调在一次事件里至多一票：多次 `decide`（不合格扩展）按 deny > ask > allow 收敛为最严
+  一票并记 WARNING；票来源由派发器自动标注（外部扩展 `nano_extension_<名字>`，内置
+  `builtin:permission`），用于确认卡的 `source:` 行与日志。
+- **票在投出的一刻生效**：后续回调改写 `ctx.args` 不会撤回已作出的裁决（没有参数快照与旧票
+  作废）。
+- 决定票不短路事件派发：被拒后剩余回调照常执行，`blocked` 由派发器（或地板）写入。
+
+扩展只投票、不渲染：确认卡由派发器经 `core.interaction.ask_permission` 渲染，
+扩展内部不得调用任何 UI 接口。
 
 ## 阶段与失败语义
 
@@ -159,7 +180,7 @@ user（外部扩展 / 测试直接注册的回调）→ observer（内置观察�
 
 - 外部扩展只能注册 `user` 阶段，也不能声明 `fail_closed`（`api.on()` 抛错使整个扩展作废）；
   `stage` / `fail_closed` 是内置扩展与 host 私有接口的能力。
-- `gate` 最后执行，保证权限门看到所有回调改写后的最终参数、收齐所有票；正常扩展缝
+- `gate` 最后执行，保证权限门看到所有回调改写后的最终参数；正常扩展缝
   （`ExtensionAPI`）没有公开注册点可以排到权限门之后。扩展仍是进程内可信代码，
   显式 import 内部模块不属于公开接口。
 - **外部扩展 fail-open**：单个回调抛异常只记日志（`dispatcher.log`）并视为弃权，后续回调与
@@ -178,10 +199,9 @@ user（外部扩展 / 测试直接注册的回调）→ observer（内置观察�
 
 | 来源 | 工具结果 |
 | --- | --- |
-| 地板 | `Permission denied: '<pattern>' is on the deny list.` |
-| 规则裁定拒绝 | `Permission denied by rule: <pattern>`（command / path 规则为 JSON 中的正则原文；`external_directory` 为 `Access outside working directory:`，terminal 后接越界路径清单，文件工具后接 `path: <路径>` 行；清单最多三条，其余记为 `- ... and N more`） |
-| 扩展裁定拒绝 | `[Extension blocked] <reason>` |
-| 用户拒绝（询问或冲突卡被拒） | `Permission denied by user` |
+| 地板（硬拦截） | `Permission denied: '<pattern>' is on the deny list.` |
+| 任何 `deny` 票（规则票 / 扩展票） | `Permission denied: <reason>`，票的 `details` 逐行附在后面（command / path 规则票的 reason 为 JSON 中的正则原文；`external_directory` 为 `Access outside working directory:`，terminal 后接越界路径清单，文件工具后接 `path: <路径>` 行；清单最多三条，其余记为 `- ... and N more`） |
+| 确认卡被拒（`ask` 票） | `Permission denied by user` |
 | 权限门自身异常 | `Permission check failed: <ExceptionName>` |
 
 ## 已知风险

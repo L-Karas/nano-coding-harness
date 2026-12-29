@@ -4,28 +4,29 @@
 - 调用方提供的事实（`tool_name` / `cwd` / `tctx` / `finish_reason` 等）只读；
 - `args` / `messages` / `result` 等提案字段可写；
 - 控制状态由 `abort()` / `decide()` / `handle()` 维护，扩展不应直接伪造；
+- 决定票只描述态度与依据，确认卡由派发器渲染（扩展内部不得渲染）；
 - `slots=True` 让“只读”之外也不存在可动态塞入的外来字段。
 """
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, ClassVar, Iterator
+from typing import Any, ClassVar, Iterable, Iterator
 
-from core.extension.protocol import ACTIONS
+from core.extension.protocol import ACTION_SEVERITY, ACTIONS
 from core.runtime_context import ToolContext
 
 
 @dataclass(frozen=True, slots=True)
 class Decision:
-    """一张决定票；source / args_snapshot 由派发器提交时写入。"""
+    """一张决定票；source 由派发器提交时写入，details 是确认卡的触发数据段落。"""
 
     action: str
     reason: str = ""
     source: str = ""
-    args_snapshot: dict | None = None
+    details: tuple[str, ...] = ()
 
 
 class Ballot:
-    """决定票集合：只接受合法 Decision，提交 / 过期规则由派发器驱动。"""
+    """决定票集合：只接受合法 Decision，提交规则由派发器驱动。"""
 
     __slots__ = ("_votes",)
 
@@ -33,19 +34,27 @@ class Ballot:
         """初始化空票箱。"""
         self._votes: list[Decision] = []
 
-    def vote(self, action: str, reason: str = "") -> None:
+    def vote(self, action: str, reason: str = "", details: Iterable[str] = ()) -> None:
         """登记一票；action 非法立即报错。
 
         Args:
             action: 决定动作（allow / ask / deny）。
             reason: 投票理由。
+            details: 确认卡的触发数据段落（一行一条）。
 
         Raises:
             ValueError: action 不在 ACTIONS 中。
+            TypeError: details 是字符串而不是字符串序列。
         """
         if action not in ACTIONS:
             raise ValueError(f"unknown action: {action!r}")
-        self.append(Decision(action=action, reason=str(reason)))
+        if isinstance(details, str):
+            raise TypeError("details must be a sequence of strings, not str")
+        self.append(Decision(
+            action=action,
+            reason=str(reason),
+            details=tuple(str(line) for line in details),
+        ))
 
     def append(self, decision: Decision) -> None:
         """追加一张票；元素类型或 action 非法立即报错，不把坏对象留给派发器。
@@ -64,19 +73,21 @@ class Ballot:
             raise ValueError(f"unknown action: {decision.action!r}")
         self._votes.append(decision)
 
-    def commit_from(self, before: int, source: str, args_snapshot: dict | None) -> None:
-        """把本次回调新增的票收敛为最后一张，并写入来源 / 参数快照。
+    def commit_from(self, before: int, source: str) -> None:
+        """把本次回调新增的票收敛为最严的一张（deny > ask > allow，同级取最后），并写入来源。
 
         Args:
             before: 回调开始前的票数。
             source: 回调来源（模块名）。
-            args_snapshot: 投票时的参数快照。
         """
         new = self._votes[before:]
         if not new:
             return
-        last = replace(new[-1], source=source, args_snapshot=args_snapshot)
-        self._votes = self._votes[:before] + [last]
+        winner = new[0]
+        for vote in new[1:]:
+            if ACTION_SEVERITY[vote.action] <= ACTION_SEVERITY[winner.action]:
+                winner = vote
+        self._votes = self._votes[:before] + [replace(winner, source=source)]
 
     def rollback_from(self, before: int) -> None:
         """丢弃本次回调新增的票。
@@ -85,25 +96,6 @@ class Ballot:
             before: 回调开始前的票数。
         """
         del self._votes[before:]
-
-    def drop_stale(self, args: object) -> int:
-        """作废基于旧参数作出的票，返回丢弃数量。
-
-        Args:
-            args: 当前参数；与票内快照不同则作废。
-
-        Returns:
-            被丢弃的票数。
-        """
-        kept: list[Decision] = []
-        dropped = 0
-        for decision in self._votes:
-            if decision.args_snapshot is not None and decision.args_snapshot != args:
-                dropped += 1
-            else:
-                kept.append(decision)
-        self._votes = kept
-        return dropped
 
     def __len__(self) -> int:
         """返回票数。
@@ -120,19 +112,6 @@ class Ballot:
             Decision 迭代器。
         """
         return iter(self._votes)
-
-    def __eq__(self, other: object) -> bool:
-        """与另一票箱比较票集合。
-
-        Args:
-            other: 待比较对象。
-
-        Returns:
-            票集合相等时为 True；不支持的类型返回 NotImplemented。
-        """
-        if isinstance(other, Ballot):
-            return self._votes == other._votes
-        return NotImplemented
 
     def __repr__(self) -> str:
         """返回票箱的调试表示。
@@ -227,37 +206,44 @@ class BeforeToolContext(_Context):
             raise TypeError(
                 f"decisions must be Ballot, got {type(self.decisions).__name__}")
 
-    def decide(self, action: str, reason: str = "") -> None:
+    def decide(self, action: str, reason: str = "", details: Iterable[str] = ()) -> None:
         """登记一票；仅 allow/ask/deny 合法，不改变 blocked。
 
         Args:
             action: 决定动作（allow / ask / deny）。
             reason: 投票理由。
+            details: 确认卡的触发数据段落（一行一条），由派发器渲染。
         """
-        self.decisions.vote(action, str(reason))
+        self.decisions.vote(action, reason, details)
 
-    def deny(self, reason: str = "") -> None:
-        """登记一票拒绝；是否拦截由权限门裁决。
+    def deny(self, reason: str = "", details: Iterable[str] = ()) -> None:
+        """登记一票拒绝；是否拦截由派发器裁决。
 
         Args:
             reason: 拒绝理由。
+            details: 拒绝文案的附加触发数据。
         """
-        self.decide("deny", reason)
+        self.decide("deny", reason, details)
 
-    def block(self, reason: str = "") -> None:
+    def block(self, reason: str = "", details: Iterable[str] = ()) -> None:
         """`deny()` 的旧名字，保留兼容；不会立即拦截。
 
         Args:
             reason: 拒绝理由。
+            details: 拒绝文案的附加触发数据。
         """
-        self.deny(reason)
+        self.deny(reason, details)
 
     def _set_blocked(self, reason: str) -> None:
-        """由内置权限门 / 派发器写入最终拦截状态，不属于扩展作者接口。
+        """由派发器或内置权限门（地板）写入最终拦截状态，不属于扩展作者接口。
+
+        已拦截时保留第一次写入的原因：后到的拒票、地板命中或 fail-closed 都不覆盖它。
 
         Args:
             reason: 拦截原因。
         """
+        if self.blocked:
+            return
         object.__setattr__(self, "blocked", True)
         object.__setattr__(self, "block_reason", str(reason))
 

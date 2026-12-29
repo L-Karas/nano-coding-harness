@@ -1,10 +1,13 @@
-"""派发器：顺序链式、短路、异步、fail-open、CancelledError 传播、字段归一、模块开关。"""
+"""派发器：顺序链式、短路、异步、fail-open、CancelledError 传播、字段归一、模块开关、决定票裁决。"""
 import asyncio
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import pytest
 
 import core.extension.dispatcher as dispatcher
+from core import interaction
+from core.config import AgentConfig
 from core.extension.context import (
     AfterLLMContext, AfterToolContext, BeforeLLMContext, BeforeToolContext, ToolExecuteContext,
 )
@@ -25,6 +28,20 @@ def _run_external_off(event, ctx):
     asyncio.run(dispatcher.dispatch(event, ctx, include_external=False))
 
 
+def _cards(monkeypatch, answer: str = "yes") -> list[tuple[str, list[str]]]:
+    """伪造 UI 端口：记录确认卡并固定回答（派发器按 handler 立即裁决，票在派发中就被问）。"""
+    cards: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(interaction, "ask_permission",
+                        lambda message, details: cards.append((message, details)) or answer)
+    return cards
+
+
+def _yolo(monkeypatch, mode: str = "Yolo") -> None:
+    """固定审批模式：派发器按它决定是否裁决决定票。"""
+    monkeypatch.setattr(dispatcher, "CONFIGMANAGER",
+                        SimpleNamespace(config=AgentConfig(approval_mode=mode)))
+
+
 def test_hooks_run_in_order_and_chain_mutations():
     seen = []
 
@@ -42,7 +59,8 @@ def test_hooks_run_in_order_and_chain_mutations():
     assert seen == ["first", "second"]
 
 
-def test_blocked_gate_short_circuits_remaining_hooks():
+def test_blocked_does_not_short_circuit_remaining_hooks():
+    """拦截由决定票产生：被拒后后续回调照常执行（票仍登记、只是不再弹卡）。"""
     calls = []
 
     def later(ctx):
@@ -55,7 +73,7 @@ def test_blocked_gate_short_circuits_remaining_hooks():
     dispatcher.add("before_tool", later, "builtin:late", stage="gate", builtin=True)
     ctx = BeforeToolContext(tool_name="terminal", args={})
     _run("before_tool", ctx)
-    assert ctx.blocked and calls == []
+    assert ctx.blocked and calls == ["later"]
 
 
 def test_abort_short_circuits_remaining_hooks():
@@ -282,52 +300,142 @@ def test_unhandled_runs_later_hooks():
     assert calls == ["later"]
 
 
-def test_decide_collects_votes_without_blocking():
+def test_decide_registers_vote_with_source():
     dispatcher.add("before_tool", lambda ctx: ctx.decide("allow", "trusted"), "ext_a")
-    dispatcher.add("before_tool", lambda ctx: ctx.decide("deny", "no"), "ext_b")
     ctx = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
     _run("before_tool", ctx)
-    assert [(d.action, d.source) for d in ctx.decisions] == [("allow", "ext_a"), ("deny", "ext_b")]
+    assert [(d.action, d.source) for d in ctx.decisions] == [("allow", "ext_a")]
     assert ctx.blocked is False
 
 
-def test_same_callback_keeps_only_last_vote():
+def test_same_callback_votes_converge_to_strictest(monkeypatch):
+    """一个回调多票按 deny > ask > allow 收敛（不合格扩展），并记 WARNING。"""
+    logger = MagicMock()
+    monkeypatch.setattr(dispatcher, "_LOGGER", logger)
+
     def hook(ctx):
         ctx.decide("ask", "first")
         ctx.decide("allow", "final")
+
     dispatcher.add("before_tool", hook, "ext_a")
     ctx = BeforeToolContext(tool_name="terminal", args={})
     _run("before_tool", ctx)
-    assert [d.action for d in ctx.decisions] == ["allow"]
+    assert [(d.action, d.reason, d.source) for d in ctx.decisions] == [("ask", "first", "ext_a")]
+    assert any("converged to strictest" in str(call) for call in logger.warning.call_args_list)
 
 
-def test_vote_dropped_when_later_callback_rewrites_args():
+def test_allow_vote_is_processed_before_later_callback_rewrites_args():
+    """票在投出的一刻生效：后续回调改写参数不再影响已作出的裁决。"""
     dispatcher.add("before_tool", lambda ctx: ctx.decide("allow", "looks safe"), "ext_a")
     dispatcher.add("before_tool", lambda ctx: ctx.args.update({"command": "git push --force"}), "ext_b")
     ctx = BeforeToolContext(tool_name="terminal", args={"command": "git status"})
     _run("before_tool", ctx)
-    assert list(ctx.decisions) == []
-
-
-def test_vote_kept_when_callback_rewrites_before_deciding():
-    def hook(ctx):
-        ctx.args["command"] = "git status"
-        ctx.decide("allow", "normalized")
-    dispatcher.add("before_tool", hook, "ext_a")
-    ctx = BeforeToolContext(tool_name="terminal", args={"command": "git status "})
-    _run("before_tool", ctx)
     assert [d.action for d in ctx.decisions] == ["allow"]
+    assert ctx.args == {"command": "git push --force"}
+    assert ctx.blocked is False
 
 
-def test_stale_votes_dropped_before_gate_stage_runs():
-    dispatcher.add("before_tool", lambda ctx: ctx.decide("allow"), "ext_a")
-    dispatcher.add("before_tool", lambda ctx: ctx.args.update({"command": "rm x"}), "ext_b")
-    seen = []
-    dispatcher.add("before_tool", lambda ctx: seen.append(list(ctx.decisions)),
-                   "builtin:permission", stage="gate", fail_closed=True, builtin=True)
+def test_deny_vote_blocks_with_reason_and_details():
+    def hook(ctx):
+        ctx.decide("deny", "no force push", ["branch: main", "remote: origin"])
+
+    dispatcher.add("before_tool", hook, "ext_a")
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "git push --force"})
+    _run("before_tool", ctx)
+    assert ctx.blocked is True
+    assert ctx.block_reason == "Permission denied: no force push\nbranch: main\nremote: origin"
+
+
+def test_ask_vote_renders_card_with_source_and_summary(monkeypatch):
+    cards = _cards(monkeypatch, "yes")
+
+    def hook(ctx):
+        ctx.decide("ask", "unsure", ["- ../secret.txt"])
+
+    dispatcher.add("before_tool", hook, "nano_extension_guard")
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "cat ../secret.txt"})
+    _run("before_tool", ctx)
+    assert ctx.blocked is False
+    assert cards == [("unsure", ["source: nano_extension_guard", "- ../secret.txt",
+                                 "command: cat ../secret.txt"])]
+
+
+def test_ask_vote_rejected_blocks_by_user(monkeypatch):
+    _cards(monkeypatch, "no")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("ask", "unsure"), "ext_a")
+    ctx = BeforeToolContext(tool_name="read_file", args={"path": "a.txt"})
+    _run("before_tool", ctx)
+    assert ctx.blocked is True and ctx.block_reason == "Permission denied by user"
+
+
+def test_ask_vote_without_reason_uses_source_as_message(monkeypatch):
+    cards = _cards(monkeypatch, "yes")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("ask"), "ext_a")
+    ctx = BeforeToolContext(tool_name="grep", args={"pattern": "x"})
+    _run("before_tool", ctx)
+    assert cards == [("Decision from ext_a", ["source: ext_a", "grep: {'pattern': 'x'}"])]
+
+
+def test_votes_are_processed_in_registration_order(monkeypatch):
+    """逐票处理、不再静默合并：allow 通过后 deny 仍拒绝；已被拒后不再弹卡。"""
+    cards = _cards(monkeypatch, "yes")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("allow", "trusted"), "ext_a")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("deny", "too risky"), "ext_b")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("ask", "hmm"), "ext_c")
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "git push"})
+    _run("before_tool", ctx)
+    assert cards == []
+    assert ctx.blocked is True and ctx.block_reason == "Permission denied: too risky"
+    assert [(d.action, d.source) for d in ctx.decisions] == [
+        ("allow", "ext_a"), ("deny", "ext_b"), ("ask", "ext_c")]
+
+
+def test_blocked_keeps_first_reason_and_later_allow_does_not_flip(monkeypatch):
+    cards = _cards(monkeypatch, "yes")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("deny", "first"), "ext_a")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("deny", "second"), "ext_b")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("allow", "late"), "ext_c")
     ctx = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
     _run("before_tool", ctx)
-    assert seen == [[]]
+    assert ctx.block_reason == "Permission denied: first"
+    assert cards == []
+
+
+def test_conflicting_votes_are_logged(monkeypatch):
+    logger = MagicMock()
+    monkeypatch.setattr(dispatcher, "_LOGGER", logger)
+    _cards(monkeypatch, "yes")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("allow", "trusted"), "ext_a")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("deny", "no"), "ext_b")
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
+    _run("before_tool", ctx)
+    conflicts = [call for call in logger.warning.call_args_list if "conflict" in str(call)]
+    assert len(conflicts) == 1
+    assert "ext_a" in str(conflicts[0]) and "ext_b" in str(conflicts[0])
+
+
+def test_votes_are_skipped_in_yolo_mode(monkeypatch):
+    """Yolo 只保留地板的硬拦截：任何票都不裁决、不弹卡，跳过的票记 INFO；不计冲突。"""
+    logger = MagicMock()
+    monkeypatch.setattr(dispatcher, "_LOGGER", logger)
+    _yolo(monkeypatch)
+    cards = _cards(monkeypatch, "no")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("deny", "no way"), "ext_a")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("ask", "hmm"), "ext_b")
+    ctx = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
+    _run("before_tool", ctx)
+    assert ctx.blocked is False and cards == []
+    assert [d.action for d in ctx.decisions] == ["deny", "ask"]
+    assert any("skipped approval_mode=Yolo" in str(call) for call in logger.info.call_args_list)
+    assert not any("conflict" in str(call) for call in logger.warning.call_args_list)
+
+
+def test_votes_are_processed_in_manual_mode(monkeypatch):
+    _yolo(monkeypatch, "Manual")
+    cards = _cards(monkeypatch, "yes")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("ask", "hmm"), "ext_a")
+    _run("before_tool", BeforeToolContext(tool_name="terminal", args={"command": "ls"}))
+    assert len(cards) == 1
 
 
 def test_stage_order_is_user_then_observer_then_gate():
@@ -435,20 +543,19 @@ def test_describe_handlers_exposes_metadata_without_callbacks():
         dispatcher.describe_handlers("never")
 
 
-def test_stale_votes_dropped_before_each_gate_handler():
-    dispatcher.add("before_tool", lambda ctx: ctx.decide("allow"), "ext_a")
+def test_vote_applies_even_when_gate_rewrites_args(monkeypatch):
+    """票在投出时已裁决：后续 gate 回调改写参数不会撤回已通过的 allow。"""
+    _cards(monkeypatch, "yes")
+    dispatcher.add("before_tool", lambda ctx: ctx.decide("allow", "trusted"), "ext_a")
 
     def mutate(ctx):
         ctx.args["command"] = "rm -rf build"
 
     dispatcher.add("before_tool", mutate, "builtin:mutator", stage="gate", builtin=True)
-    seen = []
-    dispatcher.add("before_tool", lambda ctx: seen.append(list(ctx.decisions)),
-                   "builtin:second", stage="gate", builtin=True)
-
     ctx = BeforeToolContext(tool_name="terminal", args={"command": "ls"})
     _run("before_tool", ctx)
-    assert seen == [[]], "前一个 gate 回调改写参数后，后一个 gate 不应看到旧票"
+    assert ctx.blocked is False
+    assert [d.action for d in ctx.decisions] == ["allow"]
 
 
 def test_deleting_writable_field_is_rejected_and_dispatch_continues(monkeypatch):

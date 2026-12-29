@@ -1,10 +1,12 @@
-"""内置权限扩展：规则文件解析与三层权限门（地板 → 规则/扩展表态 → 默认层）。
+"""内置权限扩展：规则文件解析与三层权限门（地板 → 规则票 → 默认层票）。
 
+本扩展只产出决定票，不做任何渲染：`allow` / `ask` / `deny` 的确认卡与拦截
+都由 core.extension.dispatcher 统一裁决（地板例外，它是直接写入的硬拦截）。
 规则只覆盖 terminal 与三个文件工具（read_file / write_file / edit_file）；
 文件整体非法时忽略全部规则并记 ERROR，单条规则非法只丢弃自身，未知键记 WARN。
 地板（硬拒绝）与危险命令模式表在 core.extension.builtin.permission_patterns；
 `approval_mode` 为 Yolo 时只执行地板校验、其余全部跳过（该模式即信任 LLM 的输出）；
-Manual 询问危险命令与越界访问。越界命中统一用「标题 + 触发数据」文案。
+Manual 对危险命令与越界访问投 ask 票。越界命中统一用「标题 + 触发数据」文案。
 完整语义见 docs/permissions.md。
 """
 import json
@@ -13,14 +15,13 @@ import re
 import shlex
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Iterable, Iterator
+from typing import TYPE_CHECKING, Callable, Iterator
 from urllib.parse import urlsplit
 
 from core.config import CONFIGMANAGER, WORKDIR
 from core.extension.builtin.permission_patterns import floor_denial, is_destructive
 from core.extension.context import BeforeToolContext, Decision
-from core.extension.protocol import ACTIONS
-from core.interaction import ask_permission
+from core.extension.protocol import ACTIONS, ACTION_SEVERITY
 from core.shared.logger import get_logger, preview
 
 if TYPE_CHECKING:
@@ -111,9 +112,6 @@ def match_path(rules: Rules, tool_name: str, relative_path: str) -> list[tuple[s
             if pattern.search(relative_path)]
 
 
-_SEVERITY = {"deny": 0, "ask": 1, "allow": 2}
-
-
 def resolve_matches(matches: list[tuple[str, str]]) -> tuple[str, str] | None:
     """按 deny > ask > allow 取最严；同 severity 取列表中最后一条；空列表返回 None。
 
@@ -125,7 +123,7 @@ def resolve_matches(matches: list[tuple[str, str]]) -> tuple[str, str] | None:
     """
     winner = None
     for match in matches:
-        if winner is None or _SEVERITY[match[0]] <= _SEVERITY[winner[0]]:
+        if winner is None or ACTION_SEVERITY[match[0]] <= ACTION_SEVERITY[winner[0]]:
             winner = match
     return winner
 
@@ -427,57 +425,9 @@ def _outside_listing(paths: list[str]) -> str:
     return listing
 
 
-def _confirm(question: str, details: list[str]) -> bool:
-    """默认确认卡：通过 UI 面板询问用户（details 为触发数据段落，单独样式展示）。
+# ---------- 权限门（只投票，不渲染） ----------
 
-    Args:
-        question: 确认问题。
-        details: 触发数据段落。
-
-    Returns:
-        用户输入 y / yes 时为 True，其余一律为 False。
-    """
-    return ask_permission(question, details).strip().lower() in ("y", "yes")
-
-
-def _current_approval_mode() -> str:
-    """默认审批模式来源：每次裁决实时读取运行中的配置单例。
-
-    Returns:
-        配置中的 approval_mode。
-    """
-    return str(CONFIGMANAGER.config.approval_mode)
-
-
-# ---------- 权限门 ----------
-
-@dataclass
-class RuleVote:
-    """规则层的一票（每次调用至多一票）；details 为越界命中胜出时的触发数据。"""
-
-    decision: Decision | None = None
-    details: list[str] = field(default_factory=list)
-
-
-def _call_summary(tool_name: str, args: dict) -> str:
-    """裁决卡中的调用摘要：terminal / 文件工具与工具卡参数行同构
-    （`command: <命令原文>` / `path: <路径>`），其余回显参数。
-
-    Args:
-        tool_name: 工具名。
-        args: 工具参数。
-
-    Returns:
-        单行调用摘要。
-    """
-    if tool_name == "terminal":
-        return f"command: {args.get('command', '')}"
-    if tool_name in _FILE_TOOLS:
-        return f"path: {args.get('path', '')}"
-    return f"{tool_name}: {str(args)}"
-
-
-def _rule_vote(rules: Rules, ctx: BeforeToolContext) -> RuleVote:
+def _rule_vote(rules: Rules, ctx: BeforeToolContext) -> Decision | None:
     """规则层每次调用最多一票：全部命中按 deny > ask > allow 收敛。
 
     文件工具 path 规则按工作区相对路径匹配；external_directory 仅在路径越界时参与，
@@ -488,7 +438,7 @@ def _rule_vote(rules: Rules, ctx: BeforeToolContext) -> RuleVote:
         ctx: before_tool 事件上下文。
 
     Returns:
-        规则层的决定票；无命中时 decision 为 None。
+        规则层的决定票（details 携带越界命中的触发数据）；无命中时返回 None。
     """
     tool_name, args = ctx.tool_name, ctx.args
     outside_match: tuple[str, str] | None = None
@@ -514,108 +464,35 @@ def _rule_vote(rules: Rules, ctx: BeforeToolContext) -> RuleVote:
             action = external_directory_action(rules, tool_name)
             if action is not None and not resolved.is_relative_to(workdir):
                 outside_match = (action, _OUTSIDE_TITLE)
-                outside_details = [_call_summary(tool_name, args)]
+                # 与工具卡的参数行同构：拒绝文案要带上触发路径（确认卡的摘要是同一行，派发器去重）
+                outside_details = [f"path: {raw_path}"]
     else:
-        return RuleVote()
+        return None
 
     if outside_match is not None:
         matches.append(outside_match)
     winner = resolve_matches(matches)
     if winner is None:
-        return RuleVote()
+        return None
     # outside_match 在末位且同 severity 取最后一条：winner is outside_match 即越界命中胜出
     details = outside_details if winner is outside_match else []
     _LOGGER.info(f"[Permission] rule hit tool={tool_name} action={winner[0]} "
                  f"pattern={preview(winner[1])} outside_hit={winner is outside_match} "
                  f"details={len(details)}")
-    return RuleVote(Decision(action=winner[0], reason=winner[1], source="rule"), details)
+    return Decision(action=winner[0], reason=winner[1], details=tuple(details))
 
 
-def _card_details(details: list[str], summary: str) -> list[str]:
-    """确认卡触发数据段落：规则层段落在前，调用摘要去重后追加
-    （文件工具的摘要行就是它自己的 `path:` 触发数据）。
+def _default_vote(ctx: BeforeToolContext) -> Decision | None:
+    """默认层：没有规则命中时按启发式投 ask 票，不触发任何询问。
 
-    Args:
-        details: 规则层触发数据。
-        summary: 调用摘要。
-
-    Returns:
-        合并后的触发数据列表。
-    """
-    details = list(details)
-    if summary not in details:
-        details.append(summary)
-    return details
-
-
-def _apply_votes(ctx: BeforeToolContext, extension_votes: Iterable[Decision],
-                 rule_vote: RuleVote, confirm: Callable[[str, list[str]], bool]) -> None:
-    """用户表态：动作唯一时采用；不唯一时弹冲突卡，拒绝统一收口为 Permission denied by user。
-
-    extension_votes 为扩展决定票；规则票由 rule_vote 提供。rule_vote.details 是规则层越界
-    命中的触发数据（路径清单 / path 行），与调用摘要同进确认卡。
-
-    Args:
-        ctx: before_tool 事件上下文。
-        extension_votes: 扩展提交的决定票。
-        rule_vote: 规则层的决定票与触发数据。
-        confirm: 确认卡回调。
-    """
-    votes = ([rule_vote.decision] if rule_vote.decision is not None
-             else []) + list(extension_votes)
-    summary = _call_summary(ctx.tool_name, ctx.args)
-    if len({vote.action for vote in votes}) > 1:
-        _LOGGER.warning(f"[Permission] decision conflict tool={ctx.tool_name} "
-                        f"votes={[(vote.source, vote.action) for vote in votes]}")
-        sources = "\n".join(
-            f"- {vote.source}: {vote.action} ({vote.reason})" for vote in votes)
-        details = _card_details([sources, *rule_vote.details], summary)
-        if not confirm("Decision conflict:", details):
-            _block_by_user(ctx)
-        return
-
-    vote = votes[0]
-    if vote.action == "allow":
-        _LOGGER.info(f"[Permission] allow tool={ctx.tool_name} source={vote.source} "
-                     f"reason={preview(vote.reason)}")
-        return
-    if vote.action == "deny":
-        _LOGGER.info(f"[Permission] deny tool={ctx.tool_name} "
-                     f"source={'rule' if vote is rule_vote.decision else vote.source} "
-                     f"reason={preview(vote.reason)} detail_lines={len(rule_vote.details)}")
-        if vote is rule_vote.decision:
-            reason = "\n".join([vote.reason, *rule_vote.details])
-            ctx._set_blocked(f"Permission denied by rule: {reason}")
-        else:
-            ctx._set_blocked(f"[Extension blocked] {vote.reason}")
-        return
-    allowed = confirm(vote.reason, _card_details(rule_vote.details, summary))  # ask
-    _LOGGER.info(f"[Permission] ask tool={ctx.tool_name} reason={preview(vote.reason)} "
-                 f"answered={'yes' if allowed else 'no'}")
-    if not allowed:
-        _block_by_user(ctx)
-
-
-def _block_by_user(ctx: BeforeToolContext) -> None:
-    """用户拒绝时写入统一的拦截原因。
-
-    Args:
-        ctx: before_tool 事件上下文。
-    """
-    _LOGGER.info(f"[Permission] blocked by user tool={ctx.tool_name} "
-                 f"summary={preview(_call_summary(ctx.tool_name, ctx.args))}")
-    ctx._set_blocked("Permission denied by user")
-
-
-def _apply_defaults(ctx: BeforeToolContext, confirm: Callable[[str, list[str]], bool]) -> None:
-    """默认层：无任何用户表态时生效。
-
-    Manual（含未实现的 LLM / Decision Model）对危险命令与越界访问询问；
+    Manual（含未实现的 LLM / Decision Model）对危险命令与越界访问投 ask 票；
     Yolo 在 gate 里已提前放行，不会走到这里。
 
     Args:
         ctx: before_tool 事件上下文。
-        confirm: 确认卡回调。
+
+    Returns:
+        默认层的 ask 票；无命中时返回 None。
     """
     tool_name, args = ctx.tool_name, ctx.args
     if tool_name == "terminal":
@@ -623,7 +500,7 @@ def _apply_defaults(ctx: BeforeToolContext, confirm: Callable[[str, list[str]], 
         destructive = is_destructive(command)
         outside = _outside_paths(command, _workdir(ctx))
         if not destructive and not outside:
-            return
+            return None
         _LOGGER.info(f"[Permission] default layer tool=terminal destructive={destructive} "
                      f"outside={len(outside)} paths={preview(outside)}")
         reasons, details = [], []
@@ -632,43 +509,33 @@ def _apply_defaults(ctx: BeforeToolContext, confirm: Callable[[str, list[str]], 
         if outside:
             reasons.append(_OUTSIDE_TITLE)
             details.append(_outside_listing(outside))  # 路径清单属触发数据，与确认文本分开着色
-        details.append(_call_summary(tool_name, args))
-        if not confirm("\n\n".join(reasons), details):
-            _block_by_user(ctx)
-        return
+        return Decision(action="ask", reason="\n\n".join(reasons), details=tuple(details))
 
     if (tool_name in _FILE_TOOLS
             and not _is_http_url(args.get("path", ""))
             and _is_outside_workdir(args.get("path", ""), _workdir(ctx))):
         _LOGGER.info(f"[Permission] default layer tool={tool_name} "
                      f"outside path={preview(args.get('path', ''))} workdir={_workdir(ctx)}")
-        if not confirm(_OUTSIDE_TITLE, [_call_summary(tool_name, args)]):
-            _block_by_user(ctx)
+        return Decision(action="ask", reason=_OUTSIDE_TITLE)
+    return None
 
 
-def build_gate(
-    rules: Rules,
-    *,
-    confirm_card: Callable[[str, list[str]], bool] | None = None,
-    approval_mode_reader: Callable[[], str] | None = None,
-) -> Callable[[BeforeToolContext], None]:
-    """构造权限门回调：地板 → 规则/扩展表态 → 默认层；Yolo 只留地板。
+def build_gate(rules: Rules) -> Callable[[BeforeToolContext], None]:
+    """构造权限门回调：地板（硬拦截）→ 规则票或默认层票；Yolo 只留地板。
+
+    回调只登记决定票；`allow` / `ask` / `deny` 的裁决与确认卡由
+    core.extension.dispatcher 完成（每投一票立刻裁决）。审批模式每次裁决实时读取
+    CONFIGMANAGER 配置（设置变更无需重启）。
 
     Args:
         rules: 已解析的规则集。
-        confirm_card: 确认卡回调（问题, 触发数据段落 → 是否放行）；省略时通过
-            core.interaction.ask_permission 询问用户。
-        approval_mode_reader: 返回当前审批模式的零参函数；省略时每次裁决实时读取
-            CONFIGMANAGER 配置（设置变更无需重启）。
 
     Returns:
         gate 阶段的 before_tool 回调。
     """
-    ask = confirm_card or _confirm
-    current_mode = approval_mode_reader or _current_approval_mode
 
     def gate(ctx: BeforeToolContext) -> None:
-        """对一次工具调用执行权限裁决。
+        """对一次工具调用产出至多一张决定票（地板命中时直接硬拦截）。
 
         Args:
             ctx: before_tool 事件上下文。
@@ -682,17 +549,13 @@ def build_gate(
                     f"Permission denied: '{denial}' is on the deny list.")
                 return
 
-        # Yolo 相信 LLM 的输出结果：地板之外不再校验（规则 / 扩展票 / 默认层全跳过）
-        if current_mode() == "Yolo":
+        # Yolo 相信 LLM 的输出结果：地板之外不再投票（规则票 / 默认层票都不投）
+        if str(CONFIGMANAGER.config.approval_mode) == "Yolo":
             return
 
-        rule_vote = _rule_vote(rules, ctx)
-        if rule_vote.decision is not None or ctx.decisions:
-            _apply_votes(ctx, ctx.decisions, rule_vote, ask)
-            return
-
-        _apply_defaults(ctx, ask)
-        # 其余工具（含 mcp_*）没有规则与默认层：直接放行
+        vote = _rule_vote(rules, ctx) or _default_vote(ctx)
+        if vote is not None:
+            ctx.decisions.append(vote)
 
     return gate
 

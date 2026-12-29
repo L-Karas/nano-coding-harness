@@ -3,7 +3,8 @@
 把原先散落在 dispatcher 里的 `hasattr` 判断收成一张表：
 - `context` 让错误事件/上下文配对立即暴露；
 - `stop_field` 只允许该事件自己的控制字段短路，外部扩展无法用
-  `ctx.aborted = True` 这类外来字段跳过权限门；
+  `ctx.aborted = True` 这类外来字段跳过权限门；`before_tool` 没有短路字段——
+  拦截由决定票产生，投票后仍须执行后续回调；
 - `str_fields` / `list_fields` 是派发结束后的最小字段归一范围。
 """
 from dataclasses import dataclass
@@ -36,7 +37,8 @@ EVENT_SPECS: dict[str, EventSpec] = {
         preserve_none=frozenset({"content"}),
         list_fields=("tool_calls", "inject_messages"),
     ),
-    "before_tool": EventSpec(BeforeToolContext, stop_field="blocked", decisions=True),
+    # before_tool 没有短路字段：拦截由决定票产生，投票后仍须执行后续回调
+    "before_tool": EventSpec(BeforeToolContext, decisions=True),
     "tool_execute": EventSpec(ToolExecuteContext, stop_field="handled", str_fields=("result",)),
     "after_tool": EventSpec(
         AfterToolContext,

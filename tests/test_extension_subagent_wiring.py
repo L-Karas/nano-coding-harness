@@ -85,7 +85,7 @@ def test_before_tool_block_writes_result(monkeypatch):
     assert calls["args"] == []
     second_round = calls["model_messages"][1]["messages"]
     tool_message = next(m for m in second_round if m.get("role") == "tool")
-    assert tool_message["content"] == "[Extension blocked] no shell"
+    assert tool_message["content"] == "Permission denied: no shell"
 
 
 def test_after_tool_rewrites_result(monkeypatch):

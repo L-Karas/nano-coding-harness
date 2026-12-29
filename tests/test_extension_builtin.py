@@ -33,7 +33,7 @@ def test_register_without_rules_loads_permission_file(tmp_path, monkeypatch):
     register_builtin_extensions()
     ctx = BeforeToolContext(tool_name="terminal", args={"command": "curl http://example.com"})
     asyncio.run(dispatcher.dispatch("before_tool", ctx))
-    assert ctx.block_reason == "Permission denied by rule: ^curl"
+    assert ctx.block_reason == "Permission denied: ^curl"
 
 
 def test_tool_call_is_logged_even_when_floor_blocks(monkeypatch):

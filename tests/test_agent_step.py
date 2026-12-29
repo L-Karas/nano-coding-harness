@@ -193,7 +193,7 @@ def test_before_tool_block_writes_blocked_result(monkeypatch):
     add_hook("before_tool", lambda ctx: ctx.block("no shell"), "test")
     outcome = _run(monkeypatch, [("", "", [_tool_call()], "tool_calls", None)],
                    policy=StepPolicy(use_extensions=True))
-    assert outcome.followup_messages[0]["content"] == "[Extension blocked] no shell"
+    assert outcome.followup_messages[0]["content"] == "Permission denied: no shell"
 
 
 def test_before_tool_context_carries_tctx_cwd(monkeypatch, tmp_path):
@@ -302,9 +302,9 @@ def test_blocked_call_runs_after_tool_and_renders_result(monkeypatch):
     outcome = _run(monkeypatch, [("", "", [_tool_call()], "tool_calls", None)],
                    policy=StepPolicy(use_extensions=True), renderer=renderer)
 
-    assert hooks == [("echo", {"value": "x"}, "[Extension blocked] no shell", True)]
-    assert rendered == [("[Extension blocked] no shell", True)]
-    assert outcome.followup_messages[0]["content"] == "[Extension blocked] no shell"
+    assert hooks == [("echo", {"value": "x"}, "Permission denied: no shell", True)]
+    assert rendered == [("Permission denied: no shell", True)]
+    assert outcome.followup_messages[0]["content"] == "Permission denied: no shell"
 
 
 def test_unparsable_arguments_run_after_tool_and_render_result(monkeypatch):

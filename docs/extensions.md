@@ -162,7 +162,7 @@ def register(api):
 | --- | --- | --- | --- |
 | `before_llm` | `BeforeLLMContext(messages, tools, max_tokens)` | **`messages`**（统一为即将发出的完整请求视图：`[system] + to_llm_messages(history, vision=client.supports_vision())`）、**`tools`**、**`max_tokens`** | `ctx.abort(reason)` |
 | `after_llm` | `AfterLLMContext(content, tool_calls, finish_reason="", usage=None)` | **`content`**、**`tool_calls`**、**`inject_messages`** | 无 |
-| `before_tool` | `BeforeToolContext(tool_name, args, cwd=None)` | **`args`** | `ctx.decide(action, reason)` / `ctx.deny(reason)`（`ctx.block` 为旧别名） |
+| `before_tool` | `BeforeToolContext(tool_name, args, cwd=None)` | **`args`** | `ctx.decide(action, reason, details)` / `ctx.deny(reason, details)`（`ctx.block` 为旧别名） |
 | `tool_execute` | `ToolExecuteContext(tool_name, args, tctx=None)` | **`result`**、**`is_error`** | `ctx.handle(result, is_error=False)` |
 | `after_tool` | `AfterToolContext(tool_name, args, result, is_error=False)` | **`result`**、**`inject_messages`** | 无 |
 
@@ -170,7 +170,8 @@ def register(api):
 
 - `messages` / `tool_calls` / `inject_messages` 中的消息是普通 dict（`{"role": ..., "content": ...}`）；`before_llm` 里的消息就是即将发出的请求消息（已裁剪），追加的消息需是 API 可接受的普通 dict，不会再被二次裁剪。
 - `tool_calls` 在无工具调用时为空列表（不会为 `None`）。
-- `abort()` / `decide()` / `deny()` / `block()` 的原因参数会做 `str()` 归一；`abort_reason` 可读，`blocked` / `block_reason` 由内置权限门在裁决后写入（扩展直接赋值会抛 `AttributeError`，见 4.4）。
+- `abort()` / `decide()` / `deny()` / `block()` 的原因参数会做 `str()` 归一；`abort_reason` 可读，`blocked` / `block_reason` 由派发器在裁决后（或内置权限门的地板命中时）写入（扩展直接赋值会抛 `AttributeError`，见 4.4）。
+- 扩展只做三件事：改数据、投票、记录。**扩展内部不得调用任何 UI / 渲染接口**（确认卡、提示、渲染端口都不属于扩展接口），需要用户确认时投 `ask` 票，由派发器统一渲染（见 4.4）。
 - `tool_execute` **只有调用 `ctx.handle(result, is_error=False)` 才算接管**（`handled` 置真）；只写 `ctx.result` 不算接管，内置执行照常发生。`handled` 只读，直接赋值 / 删除会抛 `AttributeError`。`tctx` 是只读运行上下文（取消信号 / cwd / agent 身份）。
 - `tool_execute` 的 `args` / `tctx` 与执行层共享引用：按只读契约使用，原地修改不属于支持接口。需要改写参数请在 `before_tool` 做；`tool_execute` 只通过 `handle()` 接管结果。
 - `before_tool` 的 `cwd` 只读，是本次调用的工作目录：权限门按它判定路径越界；子代理的 `working_directory` 由此生效（见 [`permissions.md`](permissions.md)）。
@@ -182,7 +183,7 @@ def register(api):
 | --- | --- |
 | `before_llm` | 请求视图（system + history 裁剪）构造后、发出前 |
 | `after_llm` | 流式响应解析后、工具执行前；`finish_reason == "length"` 也会触发，扩窗 / 续写恢复由外层决定 |
-| `before_tool` | 工具参数 JSON 解析后、权限门裁决前；回调可改写参数并投决定票 |
+| `before_tool` | 工具参数 JSON 解析后、权限门裁决前；回调可改写参数并投决定票（票在本人回调结束后立刻裁决） |
 | `tool_execute` | 权限门（内置权限扩展的 gate 阶段）通过后、后台路由与内置执行之前；有人 `handle()` 接管则跳过内置执行 |
 | `after_tool` | 工具调用定型后、结果写入消息前（内置执行、扩展接管与各类占位结果共用；`is_error` 标记拦截 / 解析失败） |
 
@@ -205,7 +206,7 @@ def register(api):
 
 ### 4.2 短路控制
 
-- `ctx.block(reason)`（`before_tool`）：`ctx.deny(reason)` 的旧别名，等价于 `ctx.decide("deny", reason)`，登记一票拒绝（**不短路、不直接拦截**）；是否拒绝由内置权限门统一裁决——与 allow 规则/扩展票冲突时改为弹确认卡，最终被拒时跳过工具执行，工具结果写为 `[Extension blocked] <reason>`。
+- `ctx.block(reason)`（`before_tool`）：`ctx.deny(reason)` 的旧别名，等价于 `ctx.decide("deny", reason)`，登记一票拒绝（**不短路、不直接拦截**）；票由派发器在该回调执行完后立刻裁决，被拒时跳过工具执行，工具结果写为 `Permission denied: <reason>`。
 - `ctx.abort(reason)`（`before_llm`）：跳过该事件剩余回调，不再调用 LLM。
   - 主循环：写入一条 `[Extension aborted] <reason>` 的 assistant 消息并结束本回合；
   - 子代理：返回文本 `(subagent aborted by extension: <reason>)`。
@@ -226,11 +227,15 @@ def register(api):
 
 `before_tool` 上的决定语义与内置权限门（完整规则、文案与已知风险见 [`permissions.md`](permissions.md)）：
 
-- `ctx.decide(action, reason="")`：登记一票，`action ∈ {allow, ask, deny}`；非法值抛 `ValueError`，该回调按失败处理、票丢弃。`ctx.decisions` 是受控票箱（`Ballot`），直接追加非 `Decision` 对象会抛 `TypeError`；请只使用 `decide()`（或 `deny()` / `block()` 别名）。
-- 同一回调多次 `decide` 以最后一次为准；票来源由派发器自动标注（外部扩展 `nano_extension_<名字>`，内置 `builtin:permission`）。
-- 回调结束时为票记录参数快照；后续回调改写了参数则票作废（记日志）并视为弃权，权限门按最终参数判定。
-- 回调按 `user → observer → gate` 三个阶段排序，同阶段内保持注册顺序：外部扩展只能注册 `user` 阶段；内置观察者在 `observer`；内置权限门固定在 `gate` 最后执行，看到所有参数改写与全部投票。
-- 权限门裁决顺序：地板（硬编码，永远拒绝）→ 用户表态（规则 + 扩展票；规则层内部先按 deny > ask > allow 收敛为至多一票，再与扩展票合并；动作一致采用，冲突弹确认卡）→ 默认层（受 `approval_mode` 影响：`Manual` 下破坏性命令 / 越界路径 → 询问；`Yolo` 只执行地板，规则 / 扩展票 / 默认层整体跳过）。
+- **扩展只投票，不渲染**：`ctx.decide(action, reason="", details=())` 登记一票，`action ∈ {allow, ask, deny}`，`details` 是该票的触发数据段落（一行一条）。非法 `action` 抛 `ValueError`、`details` 传字符串抛 `TypeError`，该回调按失败处理、票丢弃。确认卡由派发器经 `core.interaction.ask_permission` 渲染，扩展内部不得调用任何 UI 接口。
+- 票由派发器裁决：**每个回调执行完立刻处理它投出的票**（`allow` 直接通过、`ask` 弹确认卡、`deny` 直接拒绝），票按登记顺序依次处理，不做跨扩展的静默合并（冲突不弹冲突卡，只在派发末尾记一条 WARNING）。
+- 一个回调在一次事件里**至多一票**：同一回调多次 `decide`（不合格扩展）按 deny > ask > allow 收敛为最严一票并记 WARNING；票来源由派发器自动标注（外部扩展 `nano_extension_<名字>`，内置 `builtin:permission`）。
+- 票在投出的一刻对当时参数生效：后续回调改写 `ctx.args` 不会撤回已作出的裁决（没有参数快照与旧票作废）。
+- 被拒（deny 票或用户对确认卡答 no）后 `ctx.blocked` 锁定第一次的原因，**后续回调照常执行**、票照常登记，但不再弹确认卡，后面的 `allow` 不翻案。确认卡被拒时拦截文案为 `Permission denied by user`。
+- 确认卡内容：问题为票的 `reason`（空则 `Decision from <来源>`），触发数据段落第一行固定为 `source: <票来源>`，其后是该票的 `details` 与派发器生成的调用摘要（`terminal` → `command: ...`，文件工具 → `path: ...`，其它 → `<工具名>: <参数>`）。
+- 回调按 `user → observer → gate` 三个阶段排序，同阶段内保持注册顺序：外部扩展只能注册 `user` 阶段；内置观察者在 `observer`；内置权限门固定在 `gate` 最后执行，看到所有参数改写。
+- 内置权限门的表态（受 `approval_mode` 影响）：地板（硬编码，直接写 `blocked` 的硬拦截，**不是票**，`Yolo` 下也生效）；规则命中 → 规则票（规则层内部按 deny > ask > allow 收敛为至多一票）；无规则命中时默认层：`Manual`（含未实现的 `LLM` / `Decision Model`）对破坏性命令与越界路径投 `ask` 票；`Yolo` 只执行地板，规则票 / 扩展票 / 默认层票整体不裁决（派发器记一条 INFO 日志跳过）。
+- 扩展票与内置默认层票各自独立：扩展投 `allow` 不会抑制默认层的 `ask` 票，两张票依次处理。
 - `StepPolicy.use_extensions=False` 只跳过外部回调（所有事件一律跳过）；内置观察者与权限门照常，地板与规则仍然生效。
 - `api.on()` 不向外部扩展暴露阶段与 `fail_closed`；内置注册使用内置入口私有 API，正常扩展缝无法排到权限门之后。扩展仍是进程内可信代码，Python 不阻止显式 import 内部模块，但这属于越界而非公开接口。失败语义见 4.3。
 
@@ -243,7 +248,7 @@ def register(api):
 | `result` | 一律 `str()` 后写回 |
 | `content` | 非 `None` 时 `str()`（`None` 表示无文本的 tool-call 响应，保留） |
 | `tool_calls` / `inject_messages` | 必须是 `list`；不是则置空并记 ERROR |
-| `decisions` | `Ballot`，只接受合法 `Decision`；通过 `ctx.decide()` 登记，派发器负责提交 / 过期 |
+| `decisions` | `Ballot`，只接受合法 `Decision`；通过 `ctx.decide()` 登记，派发器负责收敛 / 裁决 |
 
 其余字段的类型契约由扩展自行保证，写坏类型可能在主循环抛出（属于扩展 bug）。
 
@@ -294,7 +299,7 @@ def force_git_no_pager(ctx):
         ctx.args["command"] = "git --no-pager " + command[len("git "):]
 ```
 
-修改后的参数会回写到 `tool_call.function.arguments`，并用于渲染、执行和**后续的权限门裁决**（权限门固定在 gate 阶段最后执行，看到的是最终参数；基于旧参数投出的票会作废，见 4.4）。
+修改后的参数会回写到 `tool_call.function.arguments`，并用于渲染、执行和**后续的权限门裁决**（权限门固定在 gate 阶段最后执行，看到的是最终参数）。票在投出的一刻生效，后续回调改写参数不会撤回已作出的裁决（见 4.4）。
 
 ### 5.3 拦截危险工具调用（`before_tool` + `block`）
 
@@ -309,7 +314,7 @@ def guard_dangerous_commands(ctx):
         ctx.block("危险命令已被扩展拦截")
 ```
 
-模型下一轮收到的工具结果为 `[Extension blocked] 危险命令已被扩展拦截`；若同一调用还命中 allow 规则/扩展票，则改为弹冲突确认卡（见 4.4）。
+模型下一轮收到的工具结果为 `Permission denied: 危险命令已被扩展拦截`；票在回调结束时立即裁决，后续扩展与权限门的票照常登记但不弹确认卡（见 4.4）。
 
 ### 5.4 结果脱敏 / 改写（`after_tool`）
 
@@ -482,7 +487,7 @@ def test_blocks_rm_commands():
     ]
 ```
 
-上面只验证扩展投出的票；最终是否拦截由内置权限门裁决（且 `approval_mode=Yolo` 会跳过扩展票）。要测完整裁决，注册 `build_gate(Rules())` 并确保测试环境为 `Manual`，参见 [`permissions.md`](permissions.md)。
+上面只验证扩展投出的票；票的裁决由派发器完成（`deny` 票投出即拦截，`ask` 票经 `core.interaction.ask_permission` 渲染确认卡），`approval_mode=Yolo` 时派发器不裁决任何票。要测完整裁决，伪造 `core.interaction.ask_permission`，并在注册 `build_gate(Rules())` 后把测试环境的 `approval_mode` 固定为 `Manual`（派发器与权限门各读一次配置），参见 [`permissions.md`](permissions.md)。
 
 想要连注册与派发开关一起验证（`enabled`、相对导入、原子性、清单写回），可参考 `tests/test_extension_loader.py` 与 `tests/test_extension_toggle.py` 的做法：把扩展目录复制到临时目录，再调用 `load_extensions(tmp_path)`，用 `dispatcher.describe_handlers(event)` / `dispatcher.is_module_enabled()` 断言注册与派发状态。`describe_handlers` 返回只读快照（模块名、回调名、阶段、`fail_closed`、`builtin`），不需要直接访问 `_HANDLERS`。
 
@@ -500,7 +505,7 @@ def test_blocks_rm_commands():
 - **不在覆盖范围**：
   - 后台任务异步完成的结果不触发 `after_tool`（派发时的 `before_tool` 与占位结果的 `after_tool` 已触发）；接管即不后台化，后台任务路径也不会二次派发 `tool_execute`；
   - 上下文压缩、标题生成等辅助 LLM 调用不触发 `before_llm` / `after_llm`；
-  - `examples/tutorials/s08_hook_system.py` 是独立教学示例，不参与扩展加载；工具节点顺序固定为「外部 `before_tool`（参数改写 + 决定票）→ 内置观察者 → 内置权限门（gate）→ 外部 `tool_execute`（接管则跳过内置）→ 执行 → 外部 `after_tool`」；
+  - `examples/tutorials/s08_hook_system.py` 是独立教学示例，不参与扩展加载；工具节点顺序固定为「外部 `before_tool`（参数改写 + 决定票，票在本人回调结束后立刻裁决）→ 内置观察者 → 内置权限门（gate，投规则票或默认层票）→ 外部 `tool_execute`（接管则跳过内置）→ 执行 → 外部 `after_tool`」；
   - 被扩展 / 权限拦截、后台任务占位、中断占位、参数 JSON 解析失败、转后台前的预检失败（未知工具 / 参数非法）等路径没有真实执行结果，但同样以占位结果触发 `after_tool` 与结果渲染（拦截、解析失败与预检失败 `is_error=True`；中断的内部结果 `ToolResult.is_cancelled=True`、`is_error=False`；后台派发占位为 `is_error=False`，接管结果沿用扩展传入的 `is_error`）。
 
 ## 参考

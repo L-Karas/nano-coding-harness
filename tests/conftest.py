@@ -51,6 +51,7 @@ from core.search_providers import registry as search_registry  # noqa: E402
 from core.config import AgentConfig  # noqa: E402
 from core.context.session.session import SessionManager  # noqa: E402
 from core.extension import reset_extensions  # noqa: E402
+from core.extension import dispatcher  # noqa: E402
 from core.extension.builtin import permission, register_builtin_extensions  # noqa: E402
 from core.extension.builtin.permission import Rules  # noqa: E402
 import core.skill.skills as skills_mod  # noqa: E402
@@ -97,9 +98,13 @@ def full_extension_registry():
 
 @pytest.fixture(autouse=True)
 def _manual_approval_mode(monkeypatch):
-    """权限门默认层固定为 Manual：测试不依赖本机 .settings.json 的 approval_mode。"""
-    monkeypatch.setattr(permission, "CONFIGMANAGER",
-                        SimpleNamespace(config=AgentConfig(approval_mode="Manual")))
+    """权限门默认层固定为 Manual：测试不依赖本机 .settings.json 的 approval_mode。
+
+    派发器按同一份配置决定是否裁决决定票，两个模块指向同一个单例替身。
+    """
+    manager = SimpleNamespace(config=AgentConfig(approval_mode="Manual"))
+    monkeypatch.setattr(permission, "CONFIGMANAGER", manager)
+    monkeypatch.setattr(dispatcher, "CONFIGMANAGER", manager)
 
 
 @pytest.fixture(autouse=True)

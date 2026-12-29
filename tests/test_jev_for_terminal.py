@@ -24,6 +24,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import core.extension.dispatcher as dispatcher  # noqa: E402
+from core import interaction  # noqa: E402
 from core.config import AgentConfig  # noqa: E402
 from core.extension.builtin import permission  # noqa: E402
 from core.extension.builtin.permission import Rules, build_gate  # noqa: E402
@@ -267,9 +268,9 @@ def test_reason_matches_action(jev, monkeypatch):
 @pytest.fixture
 def wired(jev, monkeypatch, tmp_path):
     dispatcher.reset()
-    monkeypatch.setattr(
-        permission, "CONFIGMANAGER",
-        SimpleNamespace(config=AgentConfig(approval_mode="Manual")))
+    manager = SimpleNamespace(config=AgentConfig(approval_mode="Manual"))
+    monkeypatch.setattr(permission, "CONFIGMANAGER", manager)
+    monkeypatch.setattr(dispatcher, "CONFIGMANAGER", manager)
     monkeypatch.setattr(permission, "WORKDIR", tmp_path)
     prompts: list[tuple[str, list[str]]] = []
     answers = {"value": "no"}
@@ -278,7 +279,7 @@ def wired(jev, monkeypatch, tmp_path):
         prompts.append((question, details))
         return answers["value"]
 
-    monkeypatch.setattr(permission, "ask_permission", fake_ask)
+    monkeypatch.setattr(interaction, "ask_permission", fake_ask)
     dispatcher.add("before_tool", jev.on_before_terminal, "nano_extension_jev-for-terminal")
     dispatcher.add("before_tool", build_gate(Rules()), "builtin:permission",
                    stage="gate", fail_closed=True, builtin=True)
@@ -292,28 +293,26 @@ def run_gate(command: str, cwd: Path) -> BeforeToolContext:
     return ctx
 
 
-@pytest.mark.parametrize("choice,answer,blocked", [
-    ("allow", "no", False),   # allow 票压过默认层的破坏性命令确认
-    ("ask", "yes", False),
-    ("ask", "no", True),
-    ("deny", "yes", True),    # deny 直接拦截，不询问
+@pytest.mark.parametrize("choice,answer,prompts,blocked", [
+    ("allow", "yes", 1, False),   # 扩展 allow 通过；默认层照常投 ask 票并弹卡
+    ("allow", "no", 1, True),
+    ("ask", "yes", 2, False),     # 扩展 ask 与默认层 ask 各弹一张卡
+    ("ask", "no", 1, True),       # 第一张卡被拒后不再弹第二张
+    ("deny", "yes", 0, True),     # deny 直接拦截，且已拦后不再弹卡
 ])
-def test_gate_end_to_end(wired, jev, monkeypatch, choice, answer, blocked):
+def test_gate_end_to_end(wired, jev, monkeypatch, choice, answer, prompts, blocked):
     wired.answers["value"] = answer
     patch_http(jev, monkeypatch,
                lambda request: httpx.Response(200, json=jev_answer(choice)))
     ctx = run_gate("rm -rf build", wired.cwd)
 
-    assert len(ctx.decisions) == 1
+    assert [d.action for d in ctx.decisions] == [choice, "ask"]
     assert ctx.blocked is blocked
-    if choice == "allow":
-        assert wired.prompts == []
-    elif choice == "ask":
-        assert len(wired.prompts) == 1
+    assert len(wired.prompts) == prompts
+    if prompts:
         assert any("command: rm -rf build" in line for line in wired.prompts[0][1])
-    else:
-        assert wired.prompts == []
-        assert ctx.block_reason.startswith("[Extension blocked]")
+    if choice == "deny":
+        assert ctx.block_reason.startswith("Permission denied:")
 
 
 def test_gate_low_confidence_allow_asks(wired, jev, monkeypatch):
@@ -343,7 +342,7 @@ def test_gate_http_error_asks_user(wired, jev, monkeypatch):
     wired.answers["value"] = "yes"
     patch_http(jev, monkeypatch,
                lambda request: httpx.Response(500, json={"error": "internal"}))
-    ctx = run_gate("rm -rf build", wired.cwd)
+    ctx = run_gate("echo hi", wired.cwd)     # 非破坏性命令：只弹扩展 ask 票那一张卡
     assert len(wired.prompts) == 1
     assert ctx.blocked is False
 

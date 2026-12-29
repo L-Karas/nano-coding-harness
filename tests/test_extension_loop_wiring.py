@@ -122,7 +122,7 @@ def test_before_tool_block_writes_result_and_skips_execution(monkeypatch):
     runtime.run_turn()
     assert calls["tools"] == []
     tool_message = next(m for m in mgr.messages if m.get("tool_call_id") == "t1")
-    assert tool_message["content"] == "[Extension blocked] no shell"
+    assert tool_message["content"] == "Permission denied: no shell"
 
 
 def test_before_tool_args_mutation_reaches_executor(monkeypatch):

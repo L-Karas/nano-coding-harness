@@ -145,7 +145,7 @@ def test_before_tool_block_precedes_tool_execute(monkeypatch):
     add_hook("tool_execute", lambda ctx: calls.append("execute"), "ext_a")
     outcome = _run(monkeypatch, _tool_call(), [])
     assert calls == []
-    assert outcome.followup_messages[0]["content"] == "[Extension blocked] no"
+    assert outcome.followup_messages[0]["content"] == "Permission denied: no"
 
 
 def test_permission_gate_runs_before_tool_execute(monkeypatch):
