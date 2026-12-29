@@ -9,15 +9,15 @@ from core.shared.logger import get_logger
 _LOGGER = get_logger(__name__)
 
 DIFF_TOOLS = ("write_file", "edit_file")
+_DIFF_CONTEXT_LINES = 3  # 变化行前后保留的上下文行数
 
 
-def _diff_rows(old: str, new: str, context: int = 3) -> list[tuple[str, int, str]]:
-    """变化的行（含上下最多 context 行）。
+def _diff_rows(old: str, new: str) -> list[tuple[str, int, str]]:
+    """变化的行（含上下最多 ``_DIFF_CONTEXT_LINES`` 行）。
 
     Args:
         old: 旧内容。
         new: 新内容。
-        context: 变化行前后保留的上下文行数。
 
     Returns:
         (kind, 行号, 行) 列表；kind 为 ' ' 上下文 / '-' 删除 / '+' 新增，'-' 用旧行号，其余用新行号。
@@ -30,7 +30,7 @@ def _diff_rows(old: str, new: str, context: int = 3) -> list[tuple[str, int, str
     old_lines = old.splitlines()
     new_lines = new.splitlines()
     rows = []
-    for group in difflib.SequenceMatcher(None, old_lines, new_lines).get_grouped_opcodes(context):
+    for group in difflib.SequenceMatcher(None, old_lines, new_lines).get_grouped_opcodes(_DIFF_CONTEXT_LINES):
         for tag, i1, i2, j1, j2 in group:
             if tag == "equal":
                 for n, line in enumerate(new_lines[j1:j2], j1 + 1):

@@ -54,13 +54,10 @@ def _write_json(path: Path, data: dict) -> None:
 
 
 def _save_custom_models() -> None:
-    """持久化自定义模型：provider 段（base_url / api_key）取自注册信息，模型取自 _MODEL_LIST。"""
+    """持久化自定义模型：只写模型清单；base_url / api_key 的真源在 CUSTOM_PROVIDER_FILE。"""
     models = {
-        provider: {
-            **auth,
-            "model_list": _MODEL_LIST[provider]["model_list"],
-        }
-        for provider, auth in _CUSTOM_PROVIDER_AUTH.items()
+        provider: {"model_list": _MODEL_LIST[provider]["model_list"]}
+        for provider in _CUSTOM_PROVIDER_AUTH
     }
     _write_json(PATHS.CUSTOM_MODEL_FILE, models)
 

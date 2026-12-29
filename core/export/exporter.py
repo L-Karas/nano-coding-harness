@@ -54,7 +54,7 @@ def _display_title(title: str) -> str:
     Returns:
         单行标题（未做 HTML 转义）。
     """
-    flat = " ".join(title.split())
+    flat = _flatten(title)
     return flat[:_TITLE_PREVIEW_CHARS] + ("…" if len(flat) > _TITLE_PREVIEW_CHARS else "")
 
 
@@ -238,8 +238,7 @@ def _arg_summary(args: Any, raw: str) -> str:
     return raw
 
 
-def _render_collapsible(label_html: str, full_html: str, preview_html: str, line_count: int,
-                        css_class: str = "") -> str:
+def _render_collapsible(label_html: str, full_html: str, preview_html: str, line_count: int) -> str:
     """渲染可折叠的内容块：行数超过阈值时展示预览，全文放进 ``details.tool-output``。
 
     展开 / 折叠开关（``summary``）初始文案为折叠态的 ``Show all N lines``，``data-hide`` 给出
@@ -250,15 +249,13 @@ def _render_collapsible(label_html: str, full_html: str, preview_html: str, line
         full_html: 全文 HTML（始终在 DOM 内）。
         preview_html: 折叠时的预览 HTML（含已折叠提示）。
         line_count: 总行数（决定是否折叠，并用于 ``Show all N lines`` 文案）。
-        css_class: 外层容器的附加 class（空串表示无）。
 
     Returns:
         HTML 片段。
     """
-    classes = " ".join(part for part in ("tool-result", css_class) if part)
     if line_count <= TOOL_OUTPUT_COLLAPSE_LINES:
-        return f'<div class="{classes}">{label_html}{full_html}</div>'
-    return (f'<div class="{classes}">{label_html}{preview_html}'
+        return f'<div class="tool-result">{label_html}{full_html}</div>'
+    return (f'<div class="tool-result">{label_html}{preview_html}'
             f'<details class="tool-output">'
             f'<summary data-hide="Collapse">Show all {line_count} lines</summary>'
             f'{full_html}</details></div>')
@@ -289,7 +286,7 @@ def _render_diff(payload: list) -> str:
     full_html = f'<pre class="diff">{"".join(spans)}</pre>'
     preview_html = (f'<pre class="diff diff-preview">{"".join(spans[:TOOL_OUTPUT_PREVIEW_LINES])}'
                     f'<span class="diff-ctx">… ({len(spans)} lines total, collapsed)</span></pre>')
-    return _render_collapsible(label, full_html, preview_html, len(spans), "diff-result")
+    return _render_collapsible(label, full_html, preview_html, len(spans))
 
 
 def _render_tool_output(content: Any) -> str:
@@ -479,7 +476,7 @@ def _render_assistant_entry(message: Message, results: dict[str, Message],
         name = str(function.get("name") or "tool")
         raw_args = function.get("arguments")
         if not isinstance(raw_args, str):
-            raw_args = "" if raw_args in (None, "") else json.dumps(raw_args, ensure_ascii=False)
+            raw_args = "" if raw_args is None else json.dumps(raw_args, ensure_ascii=False)
         args = _parse_arguments(raw_args)  # 只解析一次：工具卡与大纲标签共用
         result = results.get(call_id) if call_id else None
         failed = result is not None and _tool_error(result.content)

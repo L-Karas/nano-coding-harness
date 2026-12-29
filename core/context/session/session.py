@@ -127,14 +127,11 @@ class SessionManager:
             return
         session.title = text
 
-    def add_message(self, message: Message | dict) -> bool:
+    def add_message(self, message: Message | dict) -> None:
         """新增并保存消息（dict 会在入口归一为 Message），若当前会话不存在，则创建新会话。
 
         Args:
             message: 要追加的消息或消息 dict。
-
-        Returns:
-            始终为 True。
         """
         if not self._current_session:
             self.new_session()
@@ -145,7 +142,6 @@ class SessionManager:
 
         self.session_map[self._current_session].messages.append(message)
         self._persist(append=True)
-        return True
 
     def load_messages(self) -> list[Message]:
         """加载当前会话消息列表（返回列表副本，元素即 Message）；无当前会话时返回 []，不产生写副作用。
@@ -175,26 +171,22 @@ class SessionManager:
         return [message for message in self.session_map[self._current_session].messages
                 if message.role == "user" and not is_synthetic_content(message.content)]
 
-    def update_messages(self, messages: list[Message] | list[dict]) -> bool:
+    def update_messages(self, messages: list[Message] | list[dict]) -> None:
         """回写消息列表（dict 入参在入口归一）；这是替换整个列表的唯一入口。
 
         Args:
-            messages: 新的消息列表；为空时直接返回 True。
-
-        Returns:
-            始终为 True。
+            messages: 新的消息列表；为空时视为无操作并记录日志。
         """
         if not messages:
             old_len = len(self.session_map[self._current_session].messages) if self._current_session in self.session_map else 0
             _LOGGER.warning(f"[Session Update] empty list rejected; current={self._current_session!r} keeps {old_len} message(s)")
-            return True
+            return
 
         old_len = len(self.session_map[self._current_session].messages)
         self.session_map[self._current_session].messages = [as_message(message) for message in messages]
         _LOGGER.info(f"[Session Update] messages replaced: {old_len} -> {len(messages)} "
                      f"(current={self._current_session})")
         self._persist(append=False)
-        return True
 
     def _update_session_index(self) -> bool:
         """重写会话索引文件；若删除当前会话后更新，则无需更新当前会话时间戳。
@@ -254,14 +246,11 @@ class SessionManager:
 
         return True
 
-    def delete_session(self, session_id: str) -> bool:
+    def delete_session(self, session_id: str) -> None:
         """删除会话，若删除当前会话，则将当前会话置空。
 
         Args:
             session_id: 要删除的会话文件名。
-
-        Returns:
-            始终为 True。
         """
         if self._current_session == session_id:
             self._current_session = ""
@@ -273,26 +262,18 @@ class SessionManager:
         _LOGGER.info(f"[Session Delete] delete session {session_id} (file_existed={existed})")
         if not self._update_session_index():
             _LOGGER.warning(f"[Session Delete] index rewrite failed after deleting {session_id}")
-        return True
 
-    def _persist(self, append: bool = False) -> bool:
-        """唯一的落盘路径：写消息文件 + 会话索引；当前会话为空时先建新会话。
+    def _persist(self, append: bool = False) -> None:
+        """唯一的落盘路径：写消息文件 + 会话索引；调用方已保证当前会话存在。
 
         Args:
             append: True 只追加最后一条消息；False 重写全量。
-
-        Returns:
-            始终为 True。
         """
-        if not self._current_session:
-            self.new_session()
-
         if not self._update_session_messages(append=append):
             pending = len(self.session_map[self._current_session].messages) if self._current_session in self.session_map else 0
             _LOGGER.error(f"[Session Persist] message write FAILED (append={append}), {pending} message(s) not on disk")
         if not self._update_session_index():
             _LOGGER.error(f"[Session Persist] index write FAILED: {PATHS.SESSION_INDEX_FILE}")
-        return True
 
     def new_session(self, messages: list[Message] | None = None, title: str = "") -> Session:
         """创建新会话：置为当前会话并入映射表。

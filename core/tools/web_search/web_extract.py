@@ -61,9 +61,7 @@ class WebExtract(BaseTool):
                     return content
                 _LOGGER.warning(f"[WebExtract] {provider} failed: {preview(content)}")
             _LOGGER.info("[WebExtract] falling back to ddgs extract")
-            ok, content = await ddgs_extract(self.url)
-            if ok:
-                return content
+            return await ddgs_extract(self.url)
         except Exception as e:
             _LOGGER.exception(f"[WebExtract] extract chain aborted: {type(e).__name__}")
             content = str(e)
@@ -104,8 +102,6 @@ async def defuddle_extract(url: str) -> tuple[bool, str]:
         return True, content
     except RuntimeError as e:
         return False, str(e)
-    except Exception as e:
-        raise
 
 
 async def firecrawl_extract(url: str) -> tuple[bool, str]:
@@ -240,22 +236,19 @@ async def exa_extract(url: str) -> tuple[bool, str]:
         return False, str(e)
 
 
-async def ddgs_extract(url: str) -> tuple[bool, str]:
+async def ddgs_extract(url: str) -> str:
     """调用 ddgs 提取接口（在线程中执行同步客户端）。
 
     Args:
         url: 目标网页 URL。
 
     Returns:
-        (True, 正文)；失败不返回失败元组，异常原样上抛给调用方兜底。
+        正文或 "(No content)"；失败不返回失败值，异常原样上抛给调用方兜底。
     """
     import ddgs
-    try:
-        with ddgs.DDGS() as client:
-            response = await asyncio.to_thread(client.extract, url)
-        return True, response.get("content", NO_CONTENT)
-    except Exception:
-        raise
+    with ddgs.DDGS() as client:
+        response = await asyncio.to_thread(client.extract, url)
+    return response.get("content", NO_CONTENT)
 
 
 # 提供方名 -> 提取函数（插入顺序即调用优先级）；是否可用由 core.search_providers 判定

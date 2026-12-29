@@ -46,8 +46,6 @@ class Ballot:
             ValueError: action 不在 ACTIONS 中。
             TypeError: details 是字符串而不是字符串序列。
         """
-        if action not in ACTIONS:
-            raise ValueError(f"unknown action: {action!r}")
         if isinstance(details, str):
             raise TypeError("details must be a sequence of strings, not str")
         self.append(Decision(
@@ -192,19 +190,9 @@ class BeforeToolContext(_Context):
     cwd: Path | None = None  # 调用方工作目录（ToolContext.cwd）；缺省按 WORKDIR，权限门据此判定路径越界
     blocked: bool = False
     block_reason: str = ""
-    decisions: Ballot = field(default_factory=Ballot)
+    decisions: Ballot = field(default_factory=Ballot, init=False)  # 票箱不接受构造注入
 
     _READ_ONLY = frozenset({"tool_name", "cwd", "blocked", "block_reason", "decisions"})
-
-    def __post_init__(self) -> None:
-        """拒绝非 Ballot 的决定票集合，避免非法票箱被派发器静默当作无票。
-
-        Raises:
-            TypeError: decisions 不是 Ballot。
-        """
-        if not isinstance(self.decisions, Ballot):
-            raise TypeError(
-                f"decisions must be Ballot, got {type(self.decisions).__name__}")
 
     def decide(self, action: str, reason: str = "", details: Iterable[str] = ()) -> None:
         """登记一票；仅 allow/ask/deny 合法，不改变 blocked。

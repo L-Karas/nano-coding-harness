@@ -69,4 +69,4 @@ class CancelCron(BaseTool):
         Returns:
             取消结果文本。
         """
-        return cron_scheduler.run_cancel_cron(self.job_id)
+        return cron_scheduler.cancel_job(self.job_id)

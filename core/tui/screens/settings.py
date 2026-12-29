@@ -163,7 +163,7 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
     鼠标点锁定输入框进入编辑态、点下拉选项即选中落盘。
     焦点移到别的字段即退出编辑态，未保存的输入回退到编辑前值（下次 Enter 重新进入编辑态）。
     值非法 / 写盘失败 notify 留在窗内；Esc 关窗（未保存的改动丢弃）。
-    未在表单中的参数（如 compact_type）保存时原样保留。"""
+    未在表单中的参数（如 max_retries）保存时原样保留。"""
 
     BINDINGS = [("escape", "cancel", "Cancel")]
 

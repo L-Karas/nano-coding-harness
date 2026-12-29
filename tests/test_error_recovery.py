@@ -1,7 +1,6 @@
 """错误恢复：外部规则表 error_rules.json 的加载 / 匹配，与 with_retry_async 的 handler 分发。"""
 import asyncio
 import json
-from types import SimpleNamespace
 
 import pytest
 
@@ -9,7 +8,6 @@ from core.recovery import error_recovery, error_rules
 from core.recovery.error_recovery import (
     ErrorType,
     get_error_type,
-    is_prompt_too_long_error,
     with_retry_async,
 )
 from core.recovery.error_rules import classify, load_error_rules, reset_error_rules
@@ -436,24 +434,13 @@ def test_non_object_provider_entry_yields_no_rules(write_rules, log_recorder):
     assert log_recorder.errors != []
 
 
-# ---------- get_error_type / is_prompt_too_long_error ----------
+# ---------- get_error_type ----------
 
-def test_provider_defaults_to_current_provider(monkeypatch):
-    client = SimpleNamespace(current_provider="Kimi")
-    monkeypatch.setattr(error_recovery, "shared_model_client", lambda: client)
-
+def test_get_error_type_uses_the_given_provider():
     assert get_error_type(RuntimeError(
-        "Error code: 401 - {'error': {'type': 'invalid_authentication_error'}}")) is ErrorType.UnRecoverable
+        "Error code: 429 - {'error': {'type': 'rate_limit_reached_error'}}"), "Kimi") is ErrorType.RateLimit
     assert get_error_type(RuntimeError(
-        "Error code: 429 - {'error': {'type': 'rate_limit_reached_error'}}")) is ErrorType.RateLimit
-
-
-def test_is_prompt_too_long_error(monkeypatch):
-    client = SimpleNamespace(current_provider="Z.AI")
-    monkeypatch.setattr(error_recovery, "shared_model_client", lambda: client)
-
-    assert is_prompt_too_long_error(RuntimeError("Error code: 400, 1261 prompt too long")) is True
-    assert is_prompt_too_long_error(RuntimeError("Error code: 429, 1302 rate limit")) is False
+        "Error code: 401 - {'error': {'type': 'invalid_authentication_error'}}"), "Kimi") is ErrorType.UnRecoverable
 
 
 # ---------- handler 表与 with_retry_async ----------

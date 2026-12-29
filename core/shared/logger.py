@@ -24,9 +24,10 @@ _SENSITIVE_KEY_PARTS = ("api_key", "apikey", "token", "secret", "password", "aut
 # 已由本模块建过 handler 的 logger 名（文件名去扩展名），供 rebind_loggers() 遍历
 _BOUND_NAMES: set[str] = set()
 _BIND_LOCK = threading.Lock()
+_PREVIEW_LIMIT = 120  # preview 正文保留的字符数
 
 
-def get_logger(module_name: str = ".log") -> logging.Logger:
+def get_logger(module_name: str) -> logging.Logger:
     """按模块名返回 logger；同名调用幂等（不会重复挂 handler、重复写日志），并跟随 `PATHS.LOG_DIR`。
 
     PATHS 在函数体内延迟导入：core.config 是消息状态的唯一入口，而各模块（含
@@ -127,8 +128,8 @@ def _redact(value: object, depth: int = 0) -> object:
     return value
 
 
-def preview(value: object, limit: int = 120) -> str:
-    """把任意值压成「类型[长度] 内容前 limit 字符」的单行摘要，供日志使用。
+def preview(value: object) -> str:
+    """把任意值压成「类型[长度] 内容前 ``_PREVIEW_LIMIT`` 字符」的单行摘要，供日志使用。
 
     永不抛异常：任何值都能安全打日志（含 __repr__ 自己会炸的对象）。dict 的敏感键
     （api_key / token / authorization / secret / password）值一律脱敏成 <redacted>，
@@ -136,7 +137,6 @@ def preview(value: object, limit: int = 120) -> str:
 
     Args:
         value: 任意值。
-        limit: 正文最多保留的字符数，超出部分折叠成 ...(+N)。
 
     Returns:
         形如 ``str[5] hello`` / ``dict[1] {'api_key': '<redacted>'}`` / ``int[3] 123`` 的单行摘要。
@@ -153,5 +153,6 @@ def preview(value: object, limit: int = 120) -> str:
         return f"<unpreviewable {type(value).__name__}>"
 
     flat = " ".join(str(body).split())  # 折行成单行，避免一条日志被拆成多行
-    suffix = f"...(+{len(flat) - limit})" if len(flat) > limit else ""
-    return f"{type(value).__name__}[{len(value) if hasattr(value, '__len__') else len(flat)}] {flat[:limit]}{suffix}"
+    suffix = f"...(+{len(flat) - _PREVIEW_LIMIT})" if len(flat) > _PREVIEW_LIMIT else ""
+    return (f"{type(value).__name__}[{len(value) if hasattr(value, '__len__') else len(flat)}] "
+            f"{flat[:_PREVIEW_LIMIT]}{suffix}")

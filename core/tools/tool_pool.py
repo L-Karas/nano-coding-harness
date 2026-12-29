@@ -55,12 +55,11 @@ class _McpEntry:
         self._sync_handler = sync_handler
         self._async_handler = async_handler
 
-    def execute_sync(self, args: dict, tctx: ToolContext | None) -> str | ToolResult:
+    def execute_sync(self, args: dict) -> str | ToolResult:
         """调用 MCP 工具的同步实现。
 
         Args:
             args: 工具参数。
-            tctx: 运行时上下文；本入口未使用。
 
         Returns:
             工具结果。
@@ -107,17 +106,6 @@ class ToolPool:
         """
         return [entry.to_openai_tool() if isinstance(entry, type) else entry.schema
                 for entry in self._entries.values()]
-
-    def has(self, name: str) -> bool:
-        """判断工具是否存在。
-
-        Args:
-            name: 工具名。
-
-        Returns:
-            存在时为 True。
-        """
-        return name in self._entries
 
     def has_native_async(self, name: str) -> bool:
         """该工具是否有原生异步实现（缺省 arun 仍是同步实现，不应挂到事件循环上跑）。
@@ -250,7 +238,7 @@ class ToolPool:
             if isinstance(tool, BaseTool):
                 content = tool.run(tctx)
             else:
-                content = tool.execute_sync(args, tctx)
+                content = tool.execute_sync(args)
             if isinstance(content, ToolResult):
                 return content
             _LOGGER.info(f"[ToolPool] {name} (sync) -> ok, out={len(str(content))} chars")

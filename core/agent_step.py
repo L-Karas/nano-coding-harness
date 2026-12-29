@@ -134,7 +134,7 @@ class StepPolicy:
 @dataclass(frozen=True)
 class StepRenderer:
     """step 的渲染槽：默认全 no-op；主循环从 TUI render 组装（候选 5 会把它挪到 interaction port 后面）。"""
-    on_text: Callable[[str], None] | None = None
+    on_text: Callable[[str], None] = _noop
     # 参数依次为 (tool_call_id, tool_name, args) / (tool_call_id, output, is_error, diff)
     on_tool_call: Callable[[str, str, dict], None] = _noop
     on_tool_result: Callable[[str, str, bool, list | None], None] = _noop
@@ -149,7 +149,6 @@ class StepOutcome:
     followup_messages: list[dict]
     tool_calls: list[dict]
     finish_reason: str
-    usage: dict
     aborted: bool = False
     abort_reason: str = ""
 
@@ -196,7 +195,6 @@ async def run_agent_step(
             followup_messages=[],
             tool_calls=[],
             finish_reason="",
-            usage={},
             aborted=True,
             abort_reason=llm_ctx.abort_reason,
         )
@@ -248,7 +246,6 @@ async def run_agent_step(
         content=content,
         tool_calls=tool_calls or [],
         finish_reason=finish_reason or "",
-        usage=usage,
     )
     await dispatch("after_llm", result_ctx, include_external=policy.use_extensions)
     assistant_message["content"] = result_ctx.content
@@ -261,7 +258,6 @@ async def run_agent_step(
             followup_messages=injected,
             tool_calls=[],
             finish_reason=finish_reason or "",
-            usage=usage,
         )
 
     if finish_reason == "length" and policy.defer_tools_on_length:
@@ -271,7 +267,6 @@ async def run_agent_step(
             followup_messages=injected,
             tool_calls=tool_calls,
             finish_reason=finish_reason,
-            usage=usage,
         )
 
     assistant_message["tool_calls"] = tool_calls
@@ -288,7 +283,6 @@ async def run_agent_step(
         followup_messages=injected + tool_messages + tool_injected,
         tool_calls=tool_calls,
         finish_reason=finish_reason or "",
-        usage=usage,
     )
 
 

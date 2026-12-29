@@ -271,9 +271,3 @@ def load_skill(name: str) -> str:
         location=skill.location or "(none)",
         content=skill.content or "(none)",
     )
-
-
-# todo: install skill
-async def install_skill() -> None:
-    """安装技能（尚未实现）。"""
-    pass

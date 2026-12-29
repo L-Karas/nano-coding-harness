@@ -224,8 +224,6 @@ class AgentRuntime:
                     SESSION_MANAGER.add_message(message)
                 if not outcome.tool_calls:
                     return
-        except AgentInterrupted:
-            raise
         except asyncio.CancelledError:
             ctx.raise_if_cancelled()
             raise

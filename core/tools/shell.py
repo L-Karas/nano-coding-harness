@@ -368,14 +368,13 @@ async def collect_process_output(
     process: asyncio.subprocess.Process,
     *,
     timeout: float | None = None,
-    idle_grace: float = OUTPUT_IDLE_GRACE_SECONDS,
 ) -> ProcessOutput:
     """读取子进程的 stdout/stderr，返回 ProcessOutput(stdout, stderr, timed_out)。
 
     与 Process.communicate() 的两点区别：
     - timeout 到期立即返回已收集的输出（是否终止进程由调用方决定）；
-    - shell 退出后不再等管道 EOF：输出空闲 idle_grace 秒即结束读取，避免后台进程
-      继承管道时读取永久挂起。
+    - shell 退出后不再等管道 EOF：输出空闲 OUTPUT_IDLE_GRACE_SECONDS 秒即结束读取，
+      避免后台进程继承管道时读取永久挂起。
 
     两个读取任务把数据直接写入缓冲区（不经主循环搬运），主循环只被「有新数据 / shell 退出」
     唤醒并判定是否到期。
@@ -383,7 +382,6 @@ async def collect_process_output(
     Args:
         process: 已启动的子进程。
         timeout: 总时限（秒）；None 表示不限时。
-        idle_grace: shell 退出后允许残留输出到达的空闲时间（秒）。
 
     Returns:
         ProcessOutput：stdout 字节、stderr 字节、是否超时。
@@ -436,11 +434,11 @@ async def collect_process_output(
             if deadline is not None and now >= deadline:
                 timed_out = True
                 break
-            if exit_task.done() and now - last_activity >= idle_grace:
+            if exit_task.done() and now - last_activity >= OUTPUT_IDLE_GRACE_SECONDS:
                 break  # shell 已退出：不再等仍被后台进程持有的管道
             wake_at = deadline
             if exit_task.done():
-                idle_deadline = last_activity + idle_grace
+                idle_deadline = last_activity + OUTPUT_IDLE_GRACE_SECONDS
                 wake_at = idle_deadline if wake_at is None else min(wake_at, idle_deadline)
             wait_limit = wake_at - now if wake_at is not None else None
             wakeup.clear()

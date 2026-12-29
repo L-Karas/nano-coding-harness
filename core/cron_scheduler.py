@@ -327,18 +327,6 @@ def run_list_crons() -> str:
                      f"{'durable' if job.durable else 'session'}]" for job in jobs)
 
 
-def run_cancel_cron(job_id: str) -> str:
-    """工具层入口：按 id 取消任务。
-
-    Args:
-        job_id: 任务 id。
-
-    Returns:
-        取消结果文本。
-    """
-    return cancel_job(job_id)
-
-
 def start_cron_scheduler() -> None:
     """加载持久化任务并启动调度线程；由 core.bootstrap 在启动时调用。"""
     load_durable_jobs()

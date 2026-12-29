@@ -81,8 +81,9 @@ def test_abort_and_block_helpers_capture_state():
     assert [decision.action for decision in tool.decisions] == ["deny", "deny"]
 
 
-def test_before_tool_rejects_non_ballot_decisions():
-    with pytest.raises(TypeError, match="decisions must be Ballot"):
+def test_before_tool_rejects_ballot_injection():
+    """票箱不接受构造注入：扩展无法在构造期预置一张票。"""
+    with pytest.raises(TypeError, match="decisions"):
         BeforeToolContext(tool_name="terminal", args={}, decisions=[Decision("allow")])
 
 

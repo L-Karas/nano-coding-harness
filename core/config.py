@@ -177,7 +177,6 @@ class AgentConfig(BaseModel):
                                      description="Base delay in milliseconds before retrying an overloaded server")
 
     auto_compact: bool = Field(default=True, description="Enable automatic context compaction")
-    compact_type: str = Field(default="summary", description="Context compaction method")
     compact_trigger_tokens: int = Field(default=500_000,
                                         description="Absolute token count of the context that triggers compaction; the effective threshold is resolved per model and capped at 80% of the model window (see docs/context-compaction.md)",
                                         gt=0)

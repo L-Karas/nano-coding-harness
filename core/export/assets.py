@@ -432,7 +432,6 @@ JS = r"""
   function applySidebarWidth(px) {
     sidebarWidth = Math.max(MIN_SIDEBAR, Math.min(MAX_SIDEBAR, Math.round(px)));
     document.documentElement.style.setProperty("--sidebar-width", sidebarWidth + "px");
-    return sidebarWidth;
   }
   function saveSidebarWidth() {
     try { localStorage.setItem(STORAGE_KEY, String(sidebarWidth)); } catch (err) { /* file:// 下可能禁用 */ }

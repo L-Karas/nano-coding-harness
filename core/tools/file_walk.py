@@ -139,8 +139,6 @@ class _IgnoreRules:
         Args:
             repo_rel: 相对仓库根的目录路径。
         """
-        if self._repo is None:
-            return
         base = self._repo / repo_rel if repo_rel else self._repo
         gitignore = base / ".gitignore"
         if not gitignore.is_file():

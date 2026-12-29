@@ -5,7 +5,6 @@
 - 第二层（`compact_history`）：历史估算 token 超过有效阈值时按 turn 切分，其余交给模型摘要；
   手动 `/compact`（`auto_compact=False`）跳过阈值判断，直接做全量摘要。
 """
-import inspect
 from collections.abc import Callable
 from functools import wraps
 from typing import Any
@@ -27,42 +26,27 @@ _LOGGER = get_logger(__name__)
 
 
 def log_compact_step(func: Callable) -> Callable:
-    """给压缩步骤加开始/结束日志（同步/异步函数通用）。
+    """给压缩步骤加开始/结束日志（被装饰函数均为协程函数）。
 
     Args:
-        func: 被包装的同步或异步函数。
+        func: 被包装的协程函数。
 
     Returns:
-        包装后的函数。
+        包装后的协程函数。
     """
-    if inspect.iscoroutinefunction(func):
-        @wraps(func)
-        async def async_wrapper(*args, **kwargs):
-            """异步函数的日志包装。"""
-            _LOGGER.debug(f"[Compact] {func.__name__} start (messages={len(args[0]) if args else 'n/a'})")
-            try:
-                result = await func(*args, **kwargs)
-            except Exception:
-                _LOGGER.exception(f"[Compact] {func.__name__} failed")
-                raise
-            _LOGGER.debug(f"[Compact] {func.__name__} done")
-            return result
-
-        return async_wrapper
-
     @wraps(func)
-    def sync_wrapper(*args, **kwargs):
-        """同步函数的日志包装。"""
-        _LOGGER.debug(f"[Compact] {func.__name__} start")
+    async def async_wrapper(*args, **kwargs):
+        """协程函数的日志包装。"""
+        _LOGGER.debug(f"[Compact] {func.__name__} start (messages={len(args[0]) if args else 'n/a'})")
         try:
-            result = func(*args, **kwargs)
+            result = await func(*args, **kwargs)
         except Exception:
             _LOGGER.exception(f"[Compact] {func.__name__} failed")
             raise
         _LOGGER.debug(f"[Compact] {func.__name__} done")
         return result
 
-    return sync_wrapper
+    return async_wrapper
 
 
 def _tool_names_by_call_id(messages: list) -> dict[str, str]:

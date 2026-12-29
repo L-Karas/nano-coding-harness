@@ -255,7 +255,7 @@ def test_agent_loop_step_call_has_no_request_callback(monkeypatch):
     async def fake_step(messages, system_prompt, **kwargs):
         captured.update(kwargs)
         return step_mod.StepOutcome(assistant_message={"role": "assistant", "content": "ok"},
-                                    followup_messages=[], tool_calls=[], finish_reason="stop", usage={})
+                                    followup_messages=[], tool_calls=[], finish_reason="stop")
 
     async def identity(messages, ctx, client=None):
         return messages

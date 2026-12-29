@@ -70,12 +70,11 @@ def test_session_index_write_failure_returns_false(monkeypatch, tmp_path):
     assert manager._update_session_index() is False
 
 
-def test_ddgs_extract_returns_ok_and_content(monkeypatch):
+def test_ddgs_extract_returns_content(monkeypatch):
     import core.tools.web_search.web_extract as web_extract
 
     install_fake_ddgs(monkeypatch)
 
-    ok, content = asyncio.run(web_extract.ddgs_extract("http://example.com"))
+    content = asyncio.run(web_extract.ddgs_extract("http://example.com"))
 
-    assert ok is True
     assert content == "page text"

@@ -89,7 +89,7 @@ web search 与网页提取用的 API key，与模型 provider 的 `core/client/`
 Enter 进入编辑态、再次 Enter 校验全部字段并落盘；下拉在浮层里确认选项的 Enter 即第二次 Enter
 （布尔参数同为下拉，选项 On / Off）；Esc 关窗（未保存的改动丢弃）。
 数字字段留空 = 回退 `AgentConfig` 默认值（没有“未设置”语义）；
-未在表单中的字段（`max_retries`、`max_recovery_retries`、`base_retry_delay_ms`、`compact_type`）
+未在表单中的字段（`max_retries`、`max_recovery_retries`、`base_retry_delay_ms`）
 保存时原样保留。下表「窗口显示名」是窗口左侧的短语，「字段」是落盘键名。
 
 ### 模型与思考

@@ -50,7 +50,6 @@ def test_retry_limit_renders_error_card(monkeypatch):
             followup_messages=[],
             tool_calls=[],
             finish_reason="length",
-            usage={},
         )
 
     monkeypatch.setattr(lwi, "consume_cron_queue", lambda: [])

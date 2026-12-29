@@ -128,8 +128,6 @@ class Terminal(BaseTool):
             if tctx:
                 tctx.raise_if_cancelled()
             returncode = process.returncode
-            if returncode is None:  # 未超时时 collect_process_output 只在 shell 退出后返回
-                raise RuntimeError("exit code unavailable: shell has not exited")
             detail = _exit_code_error(returncode, output)
             if detail:
                 _LOGGER.warning(f"[Terminal] command failed rc={returncode}: "

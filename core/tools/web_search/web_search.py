@@ -90,8 +90,6 @@ async def firecrawl_search(query: str, max_results: int = 10) -> tuple[bool, str
         if not response_json["success"]:
             _LOGGER.warning(f"[WebSearch] Firecrawl HTTP {response.status_code}: "
                             f"{preview(response_json)}")
-            if response.status_code in (400,):
-                return False, str(response.json()["error"])
             if response.status_code in (401, 402, 403):
                 _LOGGER.warning(f"[WebSearch] provider disabled for this session after HTTP {response.status_code}: Firecrawl")
                 disable_search_provider("Firecrawl")

@@ -130,7 +130,7 @@ def test_tool_round_returns_ordered_followups(monkeypatch):
     ])
     assert outcome.assistant_message["content"] == "thought"
     assert outcome.assistant_message["reasoning_content"] == "reason"
-    assert outcome.usage == {"total_tokens": 3}
+    assert outcome.assistant_message["usage"] == {"total_tokens": 3}
     assert len(outcome.tool_calls) == 1
     assert outcome.followup_messages == [
         {"role": "tool", "tool_call_id": "t1", "content": "echo:x"},

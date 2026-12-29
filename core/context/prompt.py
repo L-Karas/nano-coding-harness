@@ -192,16 +192,15 @@ def build_system_prompt(
     tools = tools or []
     tools_table = build_tools_table(tools)
     memories_table = build_memories_table(agent_type, work_directory)
-    skills_table = build_skills_table()
     guidelines = build_guidelines()
     _LOGGER.debug(f"[Prompt] build system prompt: agent_type={agent_type} tools={len(tools)} "
-                  f"memories={len(MEMORY_MANAGER.memories)} skills={len(load_skills() or {})}")
+                  f"memories={len(MEMORY_MANAGER.memories)}")
 
     if agent_type == "main":
         return SYSTEM_PROMPT_TEMPLATE.format(
             tool_list=tools_table,
             memory_list=memories_table,
-            skill_list=skills_table,
+            skill_list=build_skills_table(),  # 子代理模板没有技能表，只在主代理路径构建
             guidelines=guidelines,
             working_directory=work_directory or WORKDIR
         )

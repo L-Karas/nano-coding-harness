@@ -117,7 +117,6 @@ def start_background_task(
     tool_call: ChatCompletionMessageToolCallUnion,
     pool: ToolPool,
     tctx: ToolContext | None = None,
-    loop: asyncio.AbstractEventLoop | None = None,
 ) -> str:
     """把一次工具调用转入后台执行。
 
@@ -125,7 +124,6 @@ def start_background_task(
         tool_call: 模型返回的工具调用。
         pool: 当前工具池。
         tctx: 工具执行上下文（ToolContext：取消信号 / cwd / 视觉能力）。
-        loop: 运行事件循环；省略时取当前 running loop。
 
     Returns:
         后台任务 id。
@@ -137,7 +135,7 @@ def start_background_task(
     tool_name = tool_call.function.name
     is_subagent = tool_name == _SUBAGENT_TOOL
 
-    loop = loop or asyncio.get_running_loop()
+    loop = asyncio.get_running_loop()
 
     RUNTIME_STATE.register_background(bg_id, tool_call_str, is_subagent=is_subagent)
 

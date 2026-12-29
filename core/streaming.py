@@ -1,5 +1,5 @@
 """流式 chunk 累积：主循环与子代理共用同一份增量解析。"""
-from typing import Callable, Optional
+from typing import Callable
 
 from openai import AsyncStream
 from openai.types.chat import ChatCompletionChunk
@@ -9,9 +9,14 @@ from core.shared.logger import get_logger
 _LOGGER = get_logger(__name__)
 
 
+def _noop(_chunk: str) -> None:
+    """正文回调的缺省实现：不渲染（子代理与无渲染调用方）。"""
+    pass
+
+
 async def streaming_message(
         stream: AsyncStream[ChatCompletionChunk],
-        on_text: Optional[Callable[[str], None]] = None
+        on_text: Callable[[str], None] = _noop
 ) -> tuple[str, str, list[dict], str, dict]:
     """单遍解析流式响应并累积增量。
 
@@ -49,8 +54,7 @@ async def streaming_message(
                 reasoning += delta.reasoning_content
             if delta.content:
                 content += delta.content
-                if on_text:
-                    on_text(delta.content)
+                on_text(delta.content)
 
             for tool_call in delta.tool_calls or ():
                 if tool_call.index is None:  # 纯留痕：原有行为（None 会 TypeError）不变，修复见另开单

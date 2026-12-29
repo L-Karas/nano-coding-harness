@@ -3,7 +3,6 @@ import asyncio
 import random
 from typing import Awaitable, Callable
 
-from core.client import shared_model_client
 from core.config import CONFIGMANAGER
 from core.recovery.error_rules import ErrorType, classify
 from core.shared.logger import get_logger, preview
@@ -15,7 +14,6 @@ class RecoveryState:
 
     def __init__(self) -> None:
         """初始化恢复状态计数。"""
-        super().__init__()
         self.has_escalated = False
         self.recovery_count = 0
         # ---- 模型 overload fallback 字段  ----
@@ -35,18 +33,17 @@ def retry_delay(attempt: int) -> float:
     return base + random.randint(0, int(base * 0.25))
 
 
-def get_error_type(error: Exception, provider: str = "") -> ErrorType:
-    """按异常文本与 provider 查外部规则表分类错误；provider 空时取主 client 的当前 provider。
+def get_error_type(error: Exception, provider: str) -> ErrorType:
+    """按异常文本与 provider 查外部规则表分类错误。
 
     Args:
         error: 捕获到的异常。
-        provider: 提供方名称；空字符串表示自动取当前主模型。
+        provider: 提供方名称（由调用方按其本次使用的模型给出，不从全局推断）。
 
     Returns:
         错误类型；规则表无匹配时一律 UnRecoverable。
     """
-    current_provider = provider or shared_model_client().current_provider
-    return classify(current_provider, str(error))
+    return classify(provider, str(error))
 
 
 async def _handle_retry(error: Exception, attempt: int, max_retries: int) -> None:
@@ -95,12 +92,12 @@ _HANDLERS: dict[ErrorType, Callable[[Exception, int, int], Awaitable[None]]] = {
 }
 
 
-async def with_retry_async(fn: Callable, provider: str = ""):
+async def with_retry_async(fn: Callable, provider: str):
     """在可恢复错误上按指数退避重试（最多 max_retries 次重试）；不可恢复错误立即上抛。
 
     Args:
         fn: 返回 awaitable 的调用。
-        provider: 提供方名称；空字符串表示自动取当前主模型。
+        provider: 提供方名称（错误规则表按它索引）。
 
     Returns:
         fn 的成功返回值。
@@ -119,21 +116,9 @@ async def with_retry_async(fn: Callable, provider: str = ""):
             return result
         except Exception as e:
             _LOGGER.exception(f"[Error Recovery] call failed at attempt {attempt}/{max_retries} "
-                              f"(provider={provider or 'auto'})")
+                              f"(provider={provider})")
             error_type = get_error_type(e, provider)
             _LOGGER.info(f"[Error Recovery] classified {error_type.name} "
-                         f"for provider={provider or 'auto'} at attempt {attempt}")
+                         f"for provider={provider} at attempt {attempt}")
             await _HANDLERS[error_type](e, attempt, max_retries)
             attempt += 1
-
-
-def is_prompt_too_long_error(e: Exception) -> bool:
-    """判断异常是否为上下文超长错误。
-
-    Args:
-        e: 捕获到的异常。
-
-    Returns:
-        分类为 PromptTooLong 时为 True。
-    """
-    return get_error_type(e) == ErrorType.PromptTooLong

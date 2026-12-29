@@ -13,7 +13,7 @@ _DESC_FIELD = {"Firecrawl": "description", "Tavily": "content", "ddgs": "body"}
 
 def format_search_result(
         search_results: list[dict],
-        provider: Literal["Firecrawl", "Tavily", "Exa", "Brave Search", "ddgs"]
+        provider: Literal["Firecrawl", "Tavily", "Exa", "ddgs"]
 ) -> str:
     """把不同提供方的搜索结果归一为统一的 Markdown 文本。
 
@@ -22,13 +22,10 @@ def format_search_result(
         provider: 结果所属的搜索提供方。
 
     Returns:
-        以分隔线连接的格式化结果；无结果时为 "(no search result)"；
-        Brave Search 未实现，返回空串。
+        以分隔线连接的格式化结果；无结果时为 "(no search result)"。
     """
     if not search_results:
         return "(no search result)"
-    if provider == "Brave Search":  # 未实现：保持旧行为返回空串
-        return ""
 
     results = []
     for result in search_results:
