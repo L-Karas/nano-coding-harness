@@ -39,19 +39,19 @@ async def run(app, pilot) -> None:
     await wait_idle(app, pilot)
     assert welcome.styles.display == "none", "首卡上屏后欢迎标题应隐藏"
     render_tool_result("", "line\n" * 15)  # 触发截断提示（含方括号），回归渲染期 MissingStyle
-    render_tool_call("smoke-args", "terminal", list(range(15)))  # 17 行参数 JSON → 折叠为 4 行 + 1 行提示
-    render_tool_result("", "x" * 2000)  # 单行超长：按换行后的视觉行计数，同样只占 10 行 + 1 行提示
+    render_tool_call("smoke-args", "terminal", list(range(15)))  # 17 行参数 JSON → 折叠为 3 行 + 1 行提示
+    render_tool_result("", "x" * 2000)  # 单行超长：按换行后的视觉行计数，同样只占 8 行 + 1 行提示
     await settle(pilot, 10, 0.05)
     assert app._exception is None, f"渲染异常: {app._exception}"
     capped = [w for w in app.query(".card-body")
               if isinstance(w, _CappedCardBody) and w.has_class("-expandable")]
     assert len(capped) == 3, f"应 3 张折叠卡: {len(capped)}"
     hints = [w.render_line(w.size.height - 1).text for w in capped]
-    assert "... [truncated 6 lines] · click to expand" in hints[0], hints[0]
-    assert "... [truncated 13 lines] · click to expand" in hints[1], hints[1]
-    assert capped[2].size.height == 12 and "truncated" in hints[2], \
-        f"单行 2000 字符应按视觉行折叠为 1 行标题 + 10 行 + 1 行提示: {capped[2].size.height} 行"
-    # 截断卡片点击展开：真实鼠标点击折叠的 diff 段末行提示 → 全文（含第 11~15 行）；
+    assert "... [truncated 8 lines] · click to expand" in hints[0], hints[0]
+    assert "... [truncated 14 lines] · click to expand" in hints[1], hints[1]
+    assert capped[2].size.height == 10 and "truncated" in hints[2], \
+        f"单行 2000 字符应按视觉行折叠为 1 行标题 + 8 行 + 1 行提示: {capped[2].size.height} 行"
+    # 截断卡片点击展开：真实鼠标点击折叠的 diff 段末行提示 → 全文（含第 9~15 行）；
     # 再点展开态末行（折叠提示）收回截断。diff 与工具结果同卡：结果尾段始终可见。
     render_tool_result("smoke-diff", "Wrote 15 lines to demo.py.",
                        diff=[("+", i, f"add {i}") for i in range(1, 16)])
@@ -70,7 +70,7 @@ async def run(app, pilot) -> None:
         "展开态末行应为收回提示"
     await pilot.click(diff_w, offset=(2, diff_w.region.height - 1))
     await settle(pilot, 5)
-    assert "... [truncated 5 lines]" in diff_w.render_line(diff_w.size.height - 1).text, \
+    assert "... [truncated 7 lines]" in diff_w.render_line(diff_w.size.height - 1).text, \
         "再点未收回截断"
     # 结果/调用卡：同一展开逻辑（exp_bodies 按挂载序 = result / tool / 超长单行 / diff 段）
     for w, tail in ((exp_bodies[0], None), (exp_bodies[1], "  14")):
@@ -110,16 +110,16 @@ async def run(app, pilot) -> None:
     await settle(pilot, 5)
     assert list(app.query("#chat .card"))[-1].has_class("result"), "普通工具输出误判为 error"
     print("[smoke] tool error card OK: [Tool Error]: prefix renders dark-red card")
-    # 后台通知卡：标题固定常驻，正文超 10 行折叠 + 点击展开/收回（与工具卡正文同款机制）
+    # 后台通知卡：标题固定常驻，正文超 8 行折叠 + 点击展开/收回（与工具卡正文同款机制）
     render_background_notification("\n".join(f"notice {i}" for i in range(15)))
     await settle(pilot, 10, 0.05)
     notice = app.query("#chat .card.notice .card-body").last()
     assert isinstance(notice, _CappedCardBody) and notice.has_class("-expandable"), \
         "长后台通知卡应为可折叠的 _CappedCardBody"
     assert "Background Task" in notice.render_line(0).text, "标题行应固定常驻"
-    assert notice.size.height == 12, \
-        f"折叠态应为 1 行标题 + 10 行正文 + 1 行提示: {notice.size.height}"
-    assert "... [truncated 5 lines] · click to expand" in \
+    assert notice.size.height == 10, \
+        f"折叠态应为 1 行标题 + 8 行正文 + 1 行提示: {notice.size.height}"
+    assert "... [truncated 7 lines] · click to expand" in \
         notice.render_line(notice.size.height - 1).text, "折叠态末行应为展开提示"
     await pilot.click(notice, offset=(2, notice.region.height - 1))
     await settle(pilot, 5)
@@ -128,7 +128,7 @@ async def run(app, pilot) -> None:
         "展开态末行应为收回提示"
     await pilot.click(notice, offset=(2, notice.region.height - 1))
     await settle(pilot, 5)
-    assert "... [truncated 5 lines] · click to expand" in \
+    assert "... [truncated 7 lines] · click to expand" in \
         notice.render_line(notice.size.height - 1).text, "再点未收回截断"
     print("[smoke] background notice card OK: click expands/collapses")
     cards = list(app.query("#chat .card"))
@@ -187,7 +187,7 @@ async def run(app, pilot) -> None:
     prompt.text = "/"
     await settle(pilot)
     assert suggest.styles.display != "none", "输入 / 未弹出候选 OptionList"
-    assert prompt._candidates == ["/new", "/sessions", "/compact", "/fork", "/skills",
+    assert prompt._candidates == ["/new", "/sessions", "/compact", "/fork", "/export", "/skills",
                                   "/extensions", "/mcp", "/provider", "/model", "/effort",
                                   "/settings", "/login", "/exit"], prompt._candidates
     # 候选行 = 指令名列（含别名括注）+ 空距 + 简短说明（选项 prompt 为分段 Text，
@@ -197,6 +197,7 @@ async def run(app, pilot) -> None:
                "/sessions          Open the session picker",
                "/compact           Compact the conversation history",
                "/fork              Fork session from a user message",
+               "/export            Export session as a self-contained HTML file",
                "/skills            List available skills",
                "/extensions        List loaded and disabled extensions",
                "/mcp               List configured MCP servers",
