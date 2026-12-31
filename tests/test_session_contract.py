@@ -1,6 +1,7 @@
 """SessionManager 契约：Message 货币、只读 current_session、reset()、load_messages 无写副作用、
-load_session_list 只刷新元数据且内存里只保留当前会话的消息。"""
+load_session_list 只刷新元数据且内存里只保留当前会话的消息；元数据在会话文件首行 session_meta。"""
 import json
+import os
 
 import pytest
 
@@ -8,10 +9,16 @@ import core.config as config
 from core.context.message import Message
 
 
+def _meta_record(session_manager):
+    """当前会话文件首行解析出的 session_meta 记录。"""
+    path = config.PATHS.SESSION_DIR / session_manager.current_session
+    return json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+
+
 def test_load_messages_without_session_is_pure_read(session_manager):
     assert session_manager.load_messages() == []
     assert session_manager.current_session == ""
-    assert not (config.PATHS.SESSION_INDEX_FILE).exists(), "读不应落索引"
+    assert not list(config.PATHS.SESSION_DIR.glob("session-*.jsonl")), "读不应落会话文件"
 
 
 def test_current_session_is_read_only(session_manager):
@@ -33,9 +40,9 @@ def test_session_title_set_by_first_user_message_and_then_fixed(session_manager)
     session_manager.add_message({"role": "user", "content": "third"})
 
     assert session_manager.session_map[session_manager.current_session].title == "first"
-    rows = [json.loads(line) for line in config.PATHS.SESSION_INDEX_FILE.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
-    assert rows[0]["title"] == "first", "落盘索引中的标题须为首条用户消息确定的固定标题"
+    meta = _meta_record(session_manager)
+    assert meta["type"] == "session_meta" and meta["title"] == "first", \
+        "会话文件首行 session_meta 的标题须为首条用户消息确定的固定标题"
 
 
 def test_session_title_saves_full_content_without_truncation(session_manager):
@@ -44,9 +51,8 @@ def test_session_title_saves_full_content_without_truncation(session_manager):
     session_manager.add_message({"role": "user", "content": content})
 
     assert session_manager.session_map[session_manager.current_session].title == content
-    rows = [json.loads(line) for line in config.PATHS.SESSION_INDEX_FILE.read_text(encoding="utf-8").splitlines()
-            if line.strip()]
-    assert rows[0]["title"] == content, "落盘索引中的标题须为首条用户消息的完整内容"
+    assert _meta_record(session_manager)["title"] == content, \
+        "会话文件首行 session_meta 的标题须为首条用户消息的完整内容"
 
 
 def test_synthetic_first_user_message_does_not_lock_title(session_manager):
@@ -90,19 +96,19 @@ def test_load_session_list_keeps_only_current_session_messages(session_manager):
 
 
 def test_load_session_list_keeps_current_session_as_is(session_manager):
-    """当前会话的内存对象即最新：刷新索引不重建它、不覆盖标题时间戳、不动消息。"""
+    """当前会话的内存对象即最新：刷新列表不重建它、不覆盖标题时间戳、不动消息。"""
     session_manager.new_session()
     session_manager.add_message({"role": "user", "content": "u1"})
     sid = session_manager.current_session
     before = session_manager.session_map[sid]
     stamp = before.timestamp
 
-    index_path = config.PATHS.SESSION_INDEX_FILE
-    rows = [json.loads(line) for line in index_path.read_text(encoding="utf-8").splitlines() if line.strip()]
-    rows[0]["title"] = "stale"
-    rows[0]["timestamp"] = "1999-01-01 00:00:00"
-    index_path.write_text("".join(json.dumps(row, ensure_ascii=False) + "\n" for row in rows),
-                          encoding="utf-8")
+    path = config.PATHS.SESSION_DIR / sid
+    lines = path.read_text(encoding="utf-8").splitlines()
+    meta = json.loads(lines[0])
+    meta["title"] = "stale"
+    path.write_text("\n".join([json.dumps(meta, ensure_ascii=False), *lines[1:]]) + "\n",
+                    encoding="utf-8")
 
     session_manager.load_session_list()
 
@@ -128,3 +134,52 @@ def test_message_roundtrip_preserves_all_fields(session_manager):
     message = reloaded.messages[0]
     assert message.reasoning_content == "r" and message.usage == {"total_tokens": 5}
     assert message.payload == {"k": "v"} and message.tool_calls[0]["id"] == "c1"
+
+
+def test_load_session_list_reads_timestamp_from_session_meta(session_manager):
+    """列表时间戳取 session_meta 的 timestamp，不读文件 mtime。"""
+    session_manager.add_message({"role": "user", "content": "hello"})
+    sid = session_manager.current_session
+    path = config.PATHS.SESSION_DIR / sid
+    meta = json.loads(path.read_text(encoding="utf-8").splitlines()[0])
+    assert meta["timestamp"], "首行 session_meta 带会话时间戳"
+    session_manager.reset()
+    os.utime(path, (0, 0))  # 文件 mtime 改到与 meta 不同的时刻
+
+    sessions = session_manager.load_session_list()
+
+    assert [(s.id, s.timestamp) for s in sessions] == [(sid, meta["timestamp"])]
+
+
+def test_load_session_list_drops_sessions_missing_from_disk(session_manager):
+    session_manager.add_message({"role": "user", "content": "one"})
+    sid = session_manager.current_session
+    session_manager.reset()
+    assert [s.id for s in session_manager.load_session_list()] == [sid]
+
+    (config.PATHS.SESSION_DIR / sid).unlink()
+
+    assert session_manager.load_session_list() == []
+    assert sid not in session_manager.session_map
+
+
+def test_session_file_starts_with_meta_record(session_manager):
+    session_manager.add_message({"role": "user", "content": "hello"})
+    path = config.PATHS.SESSION_DIR / session_manager.current_session
+    lines = path.read_text(encoding="utf-8").splitlines()
+    meta = json.loads(lines[0])
+    assert meta["type"] == "session_meta" and meta["title"] == "hello"
+    assert json.loads(lines[1])["content"] == "hello"
+
+
+def test_meta_title_updated_after_synthetic_first_message(session_manager):
+    """首条为合成消息时标题为空；首条真实用户消息到达后首行 meta 标题被更新。"""
+    session_manager.add_message({"role": "user", "content": "<compacted_messages>\nsummary\n</compacted_messages>"})
+    path = config.PATHS.SESSION_DIR / session_manager.current_session
+    assert json.loads(path.read_text(encoding="utf-8").splitlines()[0])["title"] == ""
+
+    session_manager.add_message({"role": "user", "content": "real request"})
+
+    lines = path.read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[0])["title"] == "real request"
+    assert len(lines) == 3, "meta + 两条消息"

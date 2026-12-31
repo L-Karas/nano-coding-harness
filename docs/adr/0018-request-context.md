@@ -42,7 +42,9 @@ accepted
 - **全量重写**：`update_messages` / `/compact` 走 `_update_session_messages(append=False)`，重写时先写
   记录行再写消息行；`add_message` 的追加写只追加消息行，记录留在首行。
 - **元数据边界**：会话索引只留元数据，`_update_session_index()` 不写 `request_context` 字段（加载时
-  按默认 `None` 补齐），避免索引膨胀（103 个会话的索引 16.6 KB → 带上下文会到约 1.1 MB）。
+  按默认 `None` 补齐），避免索引膨胀（103 个会话的索引 16.6 KB → 带上下文会到约 1.1 MB）。（注：
+  会话索引已由 [ADR-0021](0021-cross-process-shared-state.md) 下线，元数据改为会话文件首行的
+  `session_meta` 记录；`request_context` 记录仍位于它之后、消息之前。）
 - **生命周期**：删除会话即随文件消失；fork 只带消息前缀，新会话 `request_context` 为 `None`（下一次
   请求再写）；旧会话没有记录行 → 导出回退重建。
 - **导出读取**：`build_export(session)` 直接取 `session.request_context`；

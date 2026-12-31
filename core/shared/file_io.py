@@ -1,13 +1,16 @@
 """文件落盘与换行风格：write / edit 共用同一套语义。
 
 `atomic_write` 负责「临时文件 → 保留权限 → fsync → os.replace」与失败 / 中断时的清理；
-`normalize_newlines` / `match_eol` 固定「读进来按 \n 处理，写回去按原文件风格」的约定。
+`normalize_newlines` / `match_eol` 固定「读进来按 \n 处理，写回去按原文件风格」的约定；
+`update_json` 是写前先读的 JSON 状态文件更新入口（不加锁，收敛并发丢失更新窗口）。
 """
 import asyncio
+import json
 import os
 import stat
 from contextlib import suppress
 from pathlib import Path
+from typing import Any, Callable
 
 import aiofiles
 
@@ -158,3 +161,32 @@ def atomic_write_text(path: Path, text: str) -> None:
         if tmp is not None:
             with suppress(OSError):
                 tmp.unlink()
+
+
+def update_json(path: Path, mutate: Callable[[Any], None], default: Any = None) -> Any:
+    """写前先读：读盘最新 JSON → 应用本次改动 → 原子写回。
+
+    并发约定（不加锁）：每次写入都基于磁盘最新内容应用本次改动，不会把本进程的旧快照
+    整份覆盖下去；读盘到 replace 之间仍有一个毫秒级窗口，不做跨进程互斥。
+
+    Args:
+        path: 目标 JSON 文件。
+        mutate: 接收磁盘最新数据并原地修改本次改动（顶层为对象时改 dict，为数组时改 list）。
+        default: 文件不存在或为空时的初始值；None 表示空对象 {}。
+
+    Returns:
+        写入后的完整数据。
+
+    Raises:
+        OSError: 读取或写入失败。
+        json.JSONDecodeError: 文件内容不是合法 JSON。
+    """
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raw = ""
+    data = json.loads(raw) if raw.strip() else ({} if default is None else default)
+    mutate(data)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=4))
+    return data

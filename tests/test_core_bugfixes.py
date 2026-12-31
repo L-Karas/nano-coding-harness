@@ -58,16 +58,20 @@ def test_cancel_unknown_cron_reports_not_found():
     assert cancel_job("cron-nonexistent") == "Job cron-nonexistent not found"
 
 
-def test_session_index_write_failure_returns_false(monkeypatch, tmp_path):
+def test_session_write_failure_returns_false(monkeypatch, tmp_path):
     import core.config as config
     import core.context.session.session as session_module
 
     monkeypatch.setattr(config.PATHS, "SESSION_DIR", tmp_path)
-    monkeypatch.setattr(config.PATHS, "SESSION_INDEX_FILE", tmp_path / "missing" / "index.jsonl")
+
+    def _fail(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(session_module, "atomic_write_text", _fail)
     manager = session_module.SessionManager()
     manager.new_session()
 
-    assert manager._update_session_index() is False
+    assert manager._update_session_messages(append=False) is False
 
 
 def test_ddgs_extract_returns_content(monkeypatch):

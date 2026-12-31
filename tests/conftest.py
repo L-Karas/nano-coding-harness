@@ -75,7 +75,6 @@ load_model_registry()
 def session_manager(tmp_path, monkeypatch):
     """SessionManager 及落盘目录全部隔离到 tmp_path（会话测试共用）。"""
     monkeypatch.setattr(config.PATHS, "SESSION_DIR", tmp_path)
-    monkeypatch.setattr(config.PATHS, "SESSION_INDEX_FILE", tmp_path / "session_index.jsonl")
     return SessionManager()
 
 

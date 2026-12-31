@@ -4,14 +4,19 @@
 「重读」通知就返回，断开 / 重连在 MCP loop 后台完成。
 """
 import json
+from typing import Callable
 
 from core.config import PATHS
-from core.shared.file_io import atomic_write_text
+from core.shared.file_io import update_json
 from core.shared.logger import get_logger
 from . import transport
 
 # 显式命名：`__name__` 的末段是 `config`，会与 core/config.py 共用 config.log
 _LOGGER = get_logger("mcp_config")
+
+
+class _ServerNotFound(Exception):
+    """目标 MCP server 不在配置里（入口的拒绝路径，不是故障）。"""
 
 
 def read_config() -> dict:
@@ -78,7 +83,7 @@ def is_enabled(config: object) -> bool:
 
 
 def configure_mcp_server(mcp_configs: str) -> tuple[bool, str]:
-    """合并写入 MCP server 配置。
+    """合并写入 MCP server 配置（写前先读：只合并本次的 server 条目）。
 
     Args:
         mcp_configs: JSON 字符串，形如 {"mcpServers": {...}}。
@@ -89,19 +94,19 @@ def configure_mcp_server(mcp_configs: str) -> tuple[bool, str]:
     try:
         new_servers = json.loads(mcp_configs)
         validate_config(new_servers)
-        configs = read_config()
-        servers = configs.get("mcpServers", {})
-        for server_name, server_config in new_servers["mcpServers"].items():
-            old_config = servers.get(server_name)
-            # 表单纯改连接参数时不应悄悄把禁用的 server 打开：新负载没带 enabled 就保留旧状态
-            if (isinstance(old_config, dict) and "enabled" not in server_config
-                and "enabled" in old_config):
-                server_config = {**server_config, "enabled": old_config["enabled"]}
-            servers[server_name] = server_config
-        configs["mcpServers"] = servers
-        _save_config(configs)
-        _LOGGER.info(f"[MCP Config] configured servers={sorted(new_servers['mcpServers'])} "
-                     f"total={len(servers)}")
+
+        def mutate(configs: dict) -> None:
+            servers = configs.setdefault("mcpServers", {})
+            for server_name, server_config in new_servers["mcpServers"].items():
+                old_config = servers.get(server_name)
+                # 表单纯改连接参数时不应悄悄把禁用的 server 打开：新负载没带 enabled 就保留旧状态
+                if (isinstance(old_config, dict) and "enabled" not in server_config
+                        and "enabled" in old_config):
+                    server_config = {**server_config, "enabled": old_config["enabled"]}
+                servers[server_name] = server_config
+
+        _save_config(mutate)
+        _LOGGER.info(f"[MCP Config] configured servers={sorted(new_servers['mcpServers'])}")
         return True, "Configured MCP Servers"
     except (ValueError, json.JSONDecodeError) as e:
         _LOGGER.warning(f"[MCP Config] configure rejected: {e}")
@@ -121,24 +126,27 @@ def set_mcp_server_enabled(mcp_server_name: str, enabled: bool) -> tuple[bool, s
     Returns:
         (是否成功, 可直接展示的信息)。
     """
-    try:
-        configs = read_config()
-        servers = configs.get("mcpServers", {})
+    action = "Enabled" if enabled else "Disabled"
+
+    def mutate(configs: dict) -> None:
+        servers = configs.setdefault("mcpServers", {})
         if mcp_server_name not in servers:
-            _LOGGER.warning(
-                f"[MCP Config] enable/disable rejected, unknown server={mcp_server_name}")
-            return False, f"MCP server {mcp_server_name} not found"
+            raise _ServerNotFound(mcp_server_name)
         server_config = dict(servers[mcp_server_name])
         if enabled:
             server_config.pop("enabled", None)  # 缺省即启用，不把 true 写进配置
-            action = "Enabled"
         else:
             server_config["enabled"] = False
-            action = "Disabled"
         servers[mcp_server_name] = server_config
-        _save_config(configs)
+
+    try:
+        _save_config(mutate)
         _LOGGER.info(f"[MCP Config] server={mcp_server_name} enabled={enabled}")
         return True, f"{action} MCP server '{mcp_server_name}'"
+    except _ServerNotFound:
+        _LOGGER.warning(
+            f"[MCP Config] enable/disable rejected, unknown server={mcp_server_name}")
+        return False, f"MCP server {mcp_server_name} not found"
     except Exception as e:
         _LOGGER.warning(
             f"[MCP Config] set enabled failed server={mcp_server_name} "
@@ -155,16 +163,20 @@ def unconfigure_mcp_server(mcp_server_name: str) -> tuple[bool, str]:
     Returns:
         (是否成功, 可直接展示的信息)。
     """
-    try:
-        configs = read_config()
-        servers = configs.get("mcpServers", {})
+
+    def mutate(configs: dict) -> None:
+        servers = configs.setdefault("mcpServers", {})
         if mcp_server_name not in servers:
-            _LOGGER.warning(f"[MCP Config] unconfigure rejected, unknown server={mcp_server_name}")
-            return False, f"MCP server {mcp_server_name} not found"
+            raise _ServerNotFound(mcp_server_name)
         servers.pop(mcp_server_name)
-        _save_config(configs)
+
+    try:
+        _save_config(mutate)
         _LOGGER.info(f"[MCP Config] server={mcp_server_name} removed")
         return True, "Unconfigured MCP Servers"
+    except _ServerNotFound:
+        _LOGGER.warning(f"[MCP Config] unconfigure rejected, unknown server={mcp_server_name}")
+        return False, f"MCP server {mcp_server_name} not found"
     except Exception as e:
         _LOGGER.warning(
             f"[MCP Config] unconfigure failed server={mcp_server_name} "
@@ -172,15 +184,13 @@ def unconfigure_mcp_server(mcp_server_name: str) -> tuple[bool, str]:
         return False, f"Unconfigure mcp server error: {e}"
 
 
-def _save_config(configs: dict) -> None:
-    """三个入口共用的落盘 + 通知：写完即返回，不在写盘路径上等建连。
-
-    原子写保证不会留下半截配置（写到临时文件再 replace）。
+def _save_config(mutate: Callable[[dict], None]) -> None:
+    """三个入口共用的落盘 + 通知：写前先读，只应用本次改动；写完即返回，不在写盘路径上等建连。
 
     Args:
-        configs: 要写入的完整配置对象。
+        mutate: 接收磁盘最新的完整配置对象并原地修改本次改动。
     """
-    atomic_write_text(PATHS.MCP_CONFIG_FILE, json.dumps(configs, ensure_ascii=False, indent=4))
+    configs = update_json(PATHS.MCP_CONFIG_FILE, mutate, default={"mcpServers": {}})
     from .runtime import reload_live_config_in_background  # 延迟导入：避免 config ⇄ runtime 模块级环
     reload_live_config_in_background()
     _LOGGER.info(f"[MCP Config] saved {PATHS.MCP_CONFIG_FILE} "

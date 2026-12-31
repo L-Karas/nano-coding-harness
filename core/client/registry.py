@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Optional
 
 from core.config import CONFIGMANAGER, PATHS
+from core.shared.file_io import update_json
 from core.shared.logger import get_logger
 
 _MODEL_LIST_PATH: Path = Path(__file__).parent / "models.json"
@@ -43,23 +44,36 @@ def _refresh_shared_clients() -> None:
 # ---------- 注册表：加载 / 持久化 / 自定义 provider·model 管理 ----------
 
 
-def _write_json(path: Path, data: dict) -> None:
-    """统一 JSON 落盘格式（UTF-8 / 中文不转义 / 4 空格缩进）；异常由调用方处理。
+def _write_entry(path: Path, key: str, value: Optional[dict]) -> None:
+    """写前先读：只写入 / 删除一个 provider 条目，磁盘上的其他条目保持原样。
 
     Args:
-        path: 目标文件路径。
-        data: 待序列化并写入的 JSON 数据。
+        path: 目标 JSON 文件。
+        key: provider 名称。
+        value: 条目值；None 表示删除该条目。
     """
-    path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding="utf-8")
+    def mutate(data: dict) -> None:
+        if value is None:
+            data.pop(key, None)
+        else:
+            data[key] = value
+    update_json(path, mutate)
 
 
-def _save_custom_models() -> None:
-    """持久化自定义模型：只写模型清单；base_url / api_key 的真源在 CUSTOM_PROVIDER_FILE。"""
-    models = {
-        provider: {"model_list": _MODEL_LIST[provider]["model_list"]}
-        for provider in _CUSTOM_PROVIDER_AUTH
-    }
-    _write_json(PATHS.CUSTOM_MODEL_FILE, models)
+def _write_model(provider: str, model: str, config: Optional[dict]) -> None:
+    """写前先读：只写入 / 删除一个自定义模型条目，磁盘上的其他模型保持原样。
+
+    Args:
+        provider: 自定义 provider 名称。
+        model: 模型名。
+        config: 模型配置；None 表示删除该模型条目。
+    """
+    def mutate(data: dict) -> None:
+        if config is None:
+            data.get(provider, {}).get("model_list", {}).pop(model, None)
+            return
+        data.setdefault(provider, {"model_list": {}}).setdefault("model_list", {})[model] = config
+    update_json(PATHS.CUSTOM_MODEL_FILE, mutate)
 
 
 def _load_custom_registry() -> tuple[dict, dict]:
@@ -133,23 +147,23 @@ def _update_default_models(provider: str, model: str = "") -> bool:
     Returns:
         返回是否更新了默认模型配置。
     """
-    updated = False
+    cleared: dict[str, str] = {}
     for key in ("default_model", "default_sub_model", "default_fallback_model"):
         value = getattr(CONFIGMANAGER.config, key)
         matches = value == f"{provider}:{model}" if model else value.partition(":")[0] == provider
         if value and matches:
             setattr(CONFIGMANAGER.config, key, "")
+            cleared[key] = ""
             _LOGGER.warning(f"[Registry] cleared default setting '{key}' "
                             f"(referenced removed {provider}:{model or '*'})")
-            updated = True
 
-    if updated:
+    if cleared:
         try:
-            CONFIGMANAGER.save_config()
+            CONFIGMANAGER.save_config(changes=cleared)
         except Exception:
             _LOGGER.exception("[Registry] save default settings failed")
             raise
-    return updated
+    return bool(cleared)
 
 
 def is_provider_available(provider: str) -> bool:
@@ -192,7 +206,7 @@ def configure_provider(provider: str, api_key: str) -> None:
     """
     try:
         _PROVIDER_AUTH[provider] = {"api_key": api_key}
-        _write_json(PATHS.PROVIDER_AUTH_FILE, _PROVIDER_AUTH)
+        _write_entry(PATHS.PROVIDER_AUTH_FILE, provider, {"api_key": api_key})
         _clear_explicit_client_cache()  # 显式子代理 client 必须拿到新 key
         _LOGGER.info(f"[Provider] api key saved for {provider}")
     except Exception as e:
@@ -213,7 +227,7 @@ def unconfigure_provider(provider: str) -> None:
         return  # 幂等 no-op：未配置 / 已删（UI 对未配置行或重复按 Delete 都安全）
     try:
         _PROVIDER_AUTH.pop(provider)
-        _write_json(PATHS.PROVIDER_AUTH_FILE, _PROVIDER_AUTH)
+        _write_entry(PATHS.PROVIDER_AUTH_FILE, provider, None)
     except Exception:
         _LOGGER.exception(f"[Registry] unconfigure {provider} failed")
         raise
@@ -305,8 +319,9 @@ def login_provider(provider: str, base_url: str, api_key: str = "") -> bool:
     try:
         _CUSTOM_PROVIDER_AUTH[provider] = {"base_url": base_url, "api_key": api_key}
         _MODEL_LIST[provider] = {"base_url": base_url, "model_list": {}}
-        _write_json(PATHS.CUSTOM_PROVIDER_FILE, _CUSTOM_PROVIDER_AUTH)
-        _save_custom_models()
+        _write_entry(PATHS.CUSTOM_PROVIDER_FILE, provider,
+                     {"base_url": base_url, "api_key": api_key})
+        _write_entry(PATHS.CUSTOM_MODEL_FILE, provider, {"model_list": {}})
         _PROVIDER_AUTH[provider] = {"api_key": api_key}
         _LOGGER.info(f"[Login Provider] login {provider} success")
     except Exception:
@@ -344,7 +359,7 @@ def login_model(
                         f"context_length={context_length} <= 0")
         return False
     try:
-        _MODEL_LIST[provider]["model_list"][model] = {
+        model_config = {
             "thinking": thinking,
             "vision": vision,
             "thinking_level_map": {
@@ -357,7 +372,8 @@ def login_model(
             "context_length": context_length,
             "max_output": max_output,
         }
-        _save_custom_models()
+        _MODEL_LIST[provider]["model_list"][model] = model_config
+        _write_model(provider, model, model_config)
         _clear_explicit_client_cache()
         _LOGGER.info(f"[Login Model] Login {model}({provider}) success")
     except Exception:
@@ -382,8 +398,8 @@ def logout_provider(provider: str) -> bool:
         _CUSTOM_PROVIDER_AUTH.pop(provider)
         _MODEL_LIST.pop(provider)
         _PROVIDER_AUTH.pop(provider, None)  # 从未配置该 provider 时无凭证可删
-        _write_json(PATHS.CUSTOM_PROVIDER_FILE, _CUSTOM_PROVIDER_AUTH)
-        _save_custom_models()
+        _write_entry(PATHS.CUSTOM_PROVIDER_FILE, provider, None)
+        _write_entry(PATHS.CUSTOM_MODEL_FILE, provider, None)
         if _update_default_models(provider):
             _refresh_shared_clients()
         else:
@@ -414,7 +430,7 @@ def logout_model(provider: str, model: str) -> bool:
         return False
     try:
         model_list.pop(model)
-        _save_custom_models()
+        _write_model(provider, model, None)
         if _update_default_models(provider, model):
             _refresh_shared_clients()
         else:

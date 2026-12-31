@@ -17,7 +17,7 @@ import core.extension.registry as registry
 from core.config import PATHS
 from core.extension.api import ExtensionAPI
 from core.extension.host import commit_extension
-from core.shared.file_io import atomic_write_text
+from core.shared.file_io import update_json
 from core.shared.logger import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -197,9 +197,9 @@ def _apply_enabled(
     Returns:
         启停操作结果。
     """
-    data = {**state.data, "enabled": bool(enabled)}
     try:
-        _write_manifest(entry.folder / "extension.json", data)
+        update_json(entry.folder / "extension.json",
+                    lambda data: data.update({"enabled": bool(enabled)}))
     except Exception as exc:  # 文件系统 / 编码错误都回滚，不能让 UI 动作抛穿
         _LOGGER.exception(
             f"[Extension Manifest] write failed name={name} "
@@ -294,16 +294,6 @@ def _module_name(folder_name: str) -> str:
         进程内模块名。
     """
     return f"nano_extension_{folder_name}"
-
-
-def _write_manifest(path: Path, data: dict) -> None:
-    """原子写回 extension.json：保留全部字段与键顺序，规范化 indent=4。
-
-    Args:
-        path: 清单文件路径。
-        data: 完整清单数据。
-    """
-    atomic_write_text(path, json.dumps(data, ensure_ascii=False, indent=4) + "\n")
 
 
 def _load_extension(folder: Path) -> list[str] | None:

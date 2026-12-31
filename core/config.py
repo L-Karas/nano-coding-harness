@@ -77,7 +77,6 @@ class Paths:
     WEB_SEARCH_AUTH_FILE: Path
     CUSTOM_PROVIDER_FILE: Path
     CUSTOM_MODEL_FILE: Path
-    SESSION_INDEX_FILE: Path
     MCP_CONFIG_FILE: Path
     CRON_TASK_FILE: Path
     PERMISSION_FILE: Path
@@ -119,7 +118,6 @@ class Paths:
             WEB_SEARCH_AUTH_FILE=root / ".web_search_auth.json",
             CUSTOM_PROVIDER_FILE=root / ".custom_providers.json",
             CUSTOM_MODEL_FILE=root / ".custom_models.json",
-            SESSION_INDEX_FILE=session_dir / "session_index.jsonl",
             MCP_CONFIG_FILE=mcp_dir / ".mcp.json",
             CRON_TASK_FILE=root / ".scheduled_tasks.json",
             PERMISSION_FILE=root / ".permissions.json",
@@ -247,12 +245,20 @@ class AgentConfigManager:
         """
         self.config = config
 
-    def save_config(self) -> None:
-        """把当前配置写入 settings 文件并同步运行中的单例。"""
-        setting_json = self.config.model_dump_json(ensure_ascii=False, indent=4)
-        PATHS.HARNESS_SETTING_FILE.write_text(setting_json, encoding="utf-8")
-        _LOGGER.info(f"[Config] saved {PATHS.HARNESS_SETTING_FILE.name} ({len(setting_json)}B)")
+    def save_config(self, changes: dict) -> None:
+        """把本次改动的字段写回 settings 文件并同步运行中的单例。
+
+        写前先读：只覆盖 changes 里的字段，磁盘上其余字段（另一进程的改动）保持原样；
+        写入走原子写。
+
+        Args:
+            changes: 本次改动的字段（字段名 → 新值）。
+        """
+        from core.shared.file_io import update_json  # 函数内导入：config 早期导入，file_io 模块级取 logger 时反向依赖 config
+
+        update_json(PATHS.HARNESS_SETTING_FILE, lambda disk: disk.update(changes))
         CONFIGMANAGER.config = self.config  # 同步运行中的单例；消费方持有 manager 引用，需改属性而非重新绑定
+        _LOGGER.info(f"[Config] saved {PATHS.HARNESS_SETTING_FILE.name} fields={sorted(changes)}")
 
     @classmethod
     def load_config(cls) -> "AgentConfigManager":

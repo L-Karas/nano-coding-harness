@@ -2,33 +2,38 @@
 Session 模块
 
 用于 session 保存，加载：
-session_index.jsonl 每行一个会话元数据：
-{"id": "...", "title": "...", "timestamp": "...", "messages": []}
-每个 session 以 session-{...}.jsonl 保存，每行一条消息（Message 的 JSON）。
+每个 session 以 session-{...}.jsonl 保存，每行一条记录：
+- 首行 ``{"type": "session_meta", "title": "...", "timestamp": "..."}``：会话元数据（自描述，
+  会话列表由扫描会话目录投影得出，不再有独立的索引文件）；
+- 可选的 ``{"type": "request_context", ...}`` 记录：最近一次模型请求的 system prompt / 工具 schema /
+  模型参数（ADR-0018），供 /export 展示「模型实际收到的内容」；内容未变化时不重写文件；
+- 其余每行一条消息（Message 的 JSON）。
 
 SessionManager 是消息状态的唯一 owner：load/update/add 以 Message 为货币，JSON 只出现在
 _read/_write 文件边界；current_session 只读，reset() 是唯一的「清空当前会话」入口（ADR-0006）。
 
 会话标题保存完整内容（不截断，长度随消息）：普通会话取首条非合成用户消息，fork 会话取
 ``[Fork] `` + 分叉点消息；显示端的压平与截断由渲染负责（ADR-0006）。
-
-请求上下文记录（ADR-0018）：会话文件首行可有一条 ``{"type": "request_context", ...}`` 记录，保存
-最近一次模型请求的 system prompt / 工具 schema / 模型参数（``save_request_context``），供 ``/export``
-展示「模型实际收到的内容」；内容未变化时不重写文件。加载时没有 ``role`` 键的记录行不进 messages。
 """
 import json
+import os
 import uuid
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 from core.config import PATHS
 from core.context.message import Message, as_message, content_text, is_synthetic_content
 from core.context.request_context import REQUEST_CONTEXT_RECORD_TYPE, RequestContext
 from core.context.token import estimate_size
+from core.shared.file_io import atomic_write_text
 from core.shared.logger import get_logger
 
 _LOGGER = get_logger(__name__)
+
+SESSION_META_RECORD_TYPE = "session_meta"
+SESSION_FILE_GLOB = "session-*.jsonl"
 
 
 def _get_timestamp() -> str:
@@ -61,6 +66,18 @@ def _fork_title(content: Any) -> str:
     return "[Fork] " + content_text(content)
 
 
+def _is_meta_record(data: Any) -> bool:
+    """判断一条已解析的记录是否为 session_meta 记录。
+
+    Args:
+        data: JSON 解析后的记录。
+
+    Returns:
+        是 session_meta 记录时为 True。
+    """
+    return isinstance(data, dict) and data.get("type") == SESSION_META_RECORD_TYPE
+
+
 @dataclass
 class Session:
     """
@@ -69,7 +86,7 @@ class Session:
     id: str = field(default_factory=_get_session_id)
     messages: list[Message] = field(default_factory=list)
     title: str = ""
-    timestamp: str = field(default_factory=_get_timestamp)
+    timestamp: str = field(default_factory=_get_timestamp)  # 会话时间戳（写入 session_meta 记录）
     request_context: RequestContext | None = None  # 最近一次模型请求的上下文记录（None = 无记录）
 
 
@@ -108,7 +125,7 @@ class SessionManager:
         """
         return estimate_size(self.load_messages()) if self._current_session else 0
 
-    def _update_session_title(self, content: Any) -> None:
+    def _update_session_title(self, content: Any) -> bool:
         """仅在当前会话尚无标题时，用首条非合成用户消息设置标题；标题设置后固定，不再更新。
 
         新建会话标题为空，由首条非合成用户消息确定标题（合成用户消息先到达时不占用标题）；
@@ -116,16 +133,20 @@ class SessionManager:
 
         Args:
             content: 用户消息内容。
+
+        Returns:
+            本次调用设置了标题时为 True（调用方须整份重写会话文件以更新首行 session_meta）。
         """
         if not self._current_session:
-            return
+            return False
         session = self.session_map[self._current_session]
         if session.title:
-            return
+            return False
         text = content_text(content)
         if is_synthetic_content(text):
-            return
+            return False
         session.title = text
+        return True
 
     def add_message(self, message: Message | dict) -> None:
         """新增并保存消息（dict 会在入口归一为 Message），若当前会话不存在，则创建新会话。
@@ -137,11 +158,13 @@ class SessionManager:
             self.new_session()
 
         message = as_message(message)
+        title_set = False
         if message.role == "user":
-            self._update_session_title(message.content)
+            title_set = self._update_session_title(message.content)
 
         self.session_map[self._current_session].messages.append(message)
-        self._persist(append=True)
+        # 标题首次确定时要更新首行 session_meta：整份重写；其余情况只追加一行
+        self._persist(append=not title_set)
 
     def load_messages(self) -> list[Message]:
         """加载当前会话消息列表（返回列表副本，元素即 Message）；无当前会话时返回 []，不产生写副作用。
@@ -188,33 +211,12 @@ class SessionManager:
                      f"(current={self._current_session})")
         self._persist(append=False)
 
-    def _update_session_index(self) -> bool:
-        """重写会话索引文件；若删除当前会话后更新，则无需更新当前会话时间戳。
-
-        Returns:
-            是否写入成功。
-        """
-        if self._current_session:
-            self.session_map[self._current_session].timestamp = _get_timestamp()
-
-        lines = []
-        for session in self.session_map.values():
-            session_dict = asdict(session)
-            session_dict["messages"] = []
-            session_dict.pop("request_context", None)  # 索引只留元数据：请求上下文记录只存在会话文件首行
-            lines.append(json.dumps(session_dict, ensure_ascii=False))
-
-        try:
-            PATHS.SESSION_INDEX_FILE.write_text("\n".join(lines) + ("\n" if lines else ""), encoding="utf-8", newline="\n")
-        except Exception:
-            _LOGGER.exception(f"[Session Index] write failed: {PATHS.SESSION_INDEX_FILE} ({len(self.session_map)} session(s))")
-            return False
-        return True
-
     def _update_session_messages(self, append: bool = False) -> bool:
         """更新会话文件（jsonl：一行一条记录，每条以换行结尾）：rewrite 重写全量，append 只追加最后一条消息。
 
-        rewrite 时若有请求上下文记录，先写记录行（``{"type": "request_context", ...}``）再写消息行。
+        rewrite 时依次写 session_meta 记录、请求上下文记录与消息行；全量重写走原子写，
+        追加写带 fsync。文件缺失或为空时一律走 rewrite。
+        session_meta 里的 timestamp 只在 rewrite 时更新，append 只更新内存里的时间戳。
 
         Args:
             append: True 只追加最后一条消息；False 重写全量。
@@ -224,21 +226,24 @@ class SessionManager:
         """
         session_path = PATHS.SESSION_DIR / self._current_session
         message_count = 0
-        if not session_path.exists():
-            session_path.touch()
         try:
             session = self.session_map[self._current_session]
             messages = session.messages
             message_count = len(messages)
-            if not append:
-                lines = []
+            session.timestamp = _get_timestamp()
+            if append and session_path.exists() and session_path.stat().st_size > 0:
+                with open(session_path, "a", encoding="utf-8", newline="\n") as f:
+                    f.write(json.dumps(asdict(messages[-1]), ensure_ascii=False) + "\n")
+                    f.flush()
+                    os.fsync(f.fileno())
+            else:
+                meta = {"type": SESSION_META_RECORD_TYPE, "title": session.title,
+                        "timestamp": session.timestamp}
+                lines = [json.dumps(meta, ensure_ascii=False)]
                 if session.request_context is not None:
                     lines.append(json.dumps(session.request_context.to_record(), ensure_ascii=False))
                 lines.extend(json.dumps(asdict(message), ensure_ascii=False) for message in messages)
-                session_path.write_text("".join(line + "\n" for line in lines), encoding="utf-8", newline="\n")
-            else:
-                with open(session_path, "a", encoding="utf-8", newline="\n") as f:
-                    f.write(json.dumps(asdict(messages[-1]), ensure_ascii=False) + "\n")
+                atomic_write_text(session_path, "".join(line + "\n" for line in lines))
         except Exception:
             _LOGGER.exception(f"[Session Write] write failed: {session_path.name} append={append} "
                               f"messages={message_count}")
@@ -258,13 +263,11 @@ class SessionManager:
         session_path = PATHS.SESSION_DIR / session_id
         existed = session_path.exists()
         session_path.unlink(missing_ok=True)
-        self.session_map.pop(session_id)
+        self.session_map.pop(session_id, None)
         _LOGGER.info(f"[Session Delete] delete session {session_id} (file_existed={existed})")
-        if not self._update_session_index():
-            _LOGGER.warning(f"[Session Delete] index rewrite failed after deleting {session_id}")
 
     def _persist(self, append: bool = False) -> None:
-        """唯一的落盘路径：写消息文件 + 会话索引；调用方已保证当前会话存在。
+        """唯一的落盘路径：写消息文件（会话元数据在会话文件首行，不再有独立索引）。
 
         Args:
             append: True 只追加最后一条消息；False 重写全量。
@@ -272,14 +275,12 @@ class SessionManager:
         if not self._update_session_messages(append=append):
             pending = len(self.session_map[self._current_session].messages) if self._current_session in self.session_map else 0
             _LOGGER.error(f"[Session Persist] message write FAILED (append={append}), {pending} message(s) not on disk")
-        if not self._update_session_index():
-            _LOGGER.error(f"[Session Persist] index write FAILED: {PATHS.SESSION_INDEX_FILE}")
 
     def new_session(self, messages: list[Message] | None = None, title: str = "") -> Session:
         """创建新会话：置为当前会话并入映射表。
 
-        messages 非空（fork 前缀）时立即落盘并写会话索引（标题随索引落盘）；空会话
-        （fork 到起点 / 新会话）不建文件、不写索引，等首条消息经 add_message / _persist 落盘时再补。
+        messages 非空（fork 前缀）时立即落盘；空会话（fork 到起点 / 新会话）不建文件，
+        等首条消息经 add_message / _persist 落盘时再补。
 
         Args:
             messages: fork 前缀消息；省略时创建空会话。
@@ -298,10 +299,7 @@ class SessionManager:
             _LOGGER.info(f"[Session New] id={new_session.id} title={title!r} "
                          f"prefix_messages={len(messages or [])}")
             if messages:  # 有历史才需要建档：内存与文件一致，否则重读即丢前缀
-                path = PATHS.SESSION_DIR / self._current_session
-                path.touch()
-                self._update_session_messages(append=False)
-                self._update_session_index()
+                self._persist(append=False)
         except Exception:
             _LOGGER.exception(f"[Session New] create failed: title={title!r} prefix={len(messages or [])}")
             raise
@@ -312,7 +310,7 @@ class SessionManager:
         """从当前会话中信息 id 为 message_id 处分叉出新会话。
 
         新会话消息 = 该消息之前的前缀，标题 = "[Fork] " + 该消息内容（完整内容，见 _fork_title）。
-        选中首条消息（前缀为空）时不建文件、不写索引，等首条消息落盘时再建。
+        选中首条消息（前缀为空）时不建文件，等首条消息落盘时再建。
 
         Args:
             message_id: 作为分叉点的消息 id。
@@ -338,38 +336,59 @@ class SessionManager:
                         f"({total} message(s))")
         return None
 
-    def load_session_list(self) -> list[Session]:
-        """加载会话索引中的全部会话（仅元数据），更新会话映射表。
+    @staticmethod
+    def _read_session_metadata(path: Path) -> Session:
+        """从会话文件首行读 session_meta 记录，组装列表用的元数据（不读消息）。
 
-        内存中只保留正在使用的会话（current_session）：它在映射表里时原样保留（标题 / 时间戳
-        在内存中即最新），其余会话一律只留索引的元数据（messages 为空），消息需要时由
-        load_session 从文件重读。
+        Args:
+            path: 会话文件路径。
 
         Returns:
-            索引中的会话列表；读取失败时返回空列表。
+            只带元数据的 Session。
+        """
+        meta: dict = {}
+        try:
+            with open(path, "r", encoding="utf-8") as f:
+                first = json.loads(f.readline())
+            if _is_meta_record(first):
+                meta = first
+        except (OSError, json.JSONDecodeError):
+            pass  # 首行不是合法 meta：标题与时间戳留空
+        return Session(id=path.name,
+                       title=str(meta.get("title", "")),
+                       timestamp=str(meta.get("timestamp", "")))
+
+    def load_session_list(self) -> list[Session]:
+        """扫描会话目录投影会话列表（仅元数据），更新会话映射表。
+
+        内存中只保留正在使用的会话（current_session）：它在映射表里时原样保留（标题 / 时间戳
+        在内存中即最新），其余会话一律只留元数据（messages 为空），消息需要时由 load_session
+        从文件重读；磁盘上已不存在的非当前会话从映射表移除。
+
+        Returns:
+            会话列表（按文件名排序）；扫描失败时返回空列表。
         """
         try:
-            with open(PATHS.SESSION_INDEX_FILE, "r", encoding="utf-8") as f:
-                content_lines = f.readlines()
-            sessions = []
-            for line in content_lines:
-                metadata = Session(**json.loads(line.strip()))
-                metadata.messages = []  # 索引只带元数据：消息不随索引进内存
-                if metadata.id == self._current_session and metadata.id in self.session_map:
-                    sessions.append(self.session_map[metadata.id])  # 当前会话：内存里的就是最新
-                    continue
-                self.session_map[metadata.id] = metadata
-                sessions.append(metadata)
+            paths = sorted(PATHS.SESSION_DIR.glob(SESSION_FILE_GLOB))
+        except OSError:
+            _LOGGER.exception(f"[Session List] scan failed: {PATHS.SESSION_DIR}")
+            return []
 
-            for session_id, session in self.session_map.items():
-                if session_id != self._current_session:
-                    session.messages = []
+        sessions: list[Session] = []
+        for path in paths:
+            metadata = self._read_session_metadata(path)
+            if metadata.id == self._current_session and metadata.id in self.session_map:
+                sessions.append(self.session_map[metadata.id])  # 当前会话：内存里的就是最新
+                continue
+            self.session_map[metadata.id] = metadata
+            sessions.append(metadata)
 
-            return sessions
-        except Exception:
-            _LOGGER.exception(f"[Session List] read failed: {PATHS.SESSION_INDEX_FILE}")
+        on_disk = {path.name for path in paths}
+        for session_id in [key for key in self.session_map if key not in on_disk]:
+            if session_id != self._current_session:
+                self.session_map.pop(session_id, None)
 
-        return []
+        return sessions
 
     def load_session(self, session_id: str = "") -> Session | None:
         """加载会话消息：提供会话 id 时加载对应会话，否则加载当前会话。
@@ -401,6 +420,7 @@ class SessionManager:
                 content_lines = f.readlines()
             messages: list[Message] = []
             request_context: RequestContext | None = None
+            meta: dict | None = None
             for line in content_lines:
                 line = line.strip()
                 if not line:  # 容错：跳过空行
@@ -410,11 +430,17 @@ class SessionManager:
                     messages.append(Message(**data))
                 elif data.get("type") == REQUEST_CONTEXT_RECORD_TYPE:
                     request_context = RequestContext.from_record(data)
+                elif _is_meta_record(data):
+                    meta = data
                 else:
                     _LOGGER.warning(f"[Session Load] unknown record skipped: {path.name}")
             session = self.session_map[self._current_session]
             session.messages = messages
             session.request_context = request_context
+            if meta is not None:
+                session.title = str(meta.get("title", ""))
+                if meta.get("timestamp"):
+                    session.timestamp = str(meta["timestamp"])
             return session
         except Exception:
             _LOGGER.exception(f"[Session Load] read failed: {path} (session={self._current_session})")

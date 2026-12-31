@@ -212,6 +212,9 @@ user（外部扩展 / 测试直接注册的回调）→ observer（内置观察�
 注意风险边界随模式变化：`dev` 下两者在工具沙箱内，`prod` 下在 home（沙箱外），后续若引入
 「沙箱外默认拒绝」类规则，需重新评估 prod 下的可写性。
 
+配置类 JSON 状态文件由仓库自身写入时一律经 `update_json` 写前先读合并（[ADR-0021](adr/0021-cross-process-shared-state.md)）；
+agent 直接写上述两个位置不经过该入口，这一已知风险不变。
+
 > `examples/tutorials/s08_hook_system.py` 是独立教学示例，不被运行时读取，
 > 与上述机制无关。
 

@@ -62,13 +62,14 @@ _Avoid_: 消息 dict、asdict 往返
 _Avoid_: 图片对象、base64 字符串
 
 **Session**:
-一串 Message 及其标题 / 时间戳；SessionManager 持有当前会话并负责 map / 指针 / 文件三者一致。
+一串 Message 及其标题 / 时间戳；元数据保存在会话文件首行的 `session_meta` 记录（`title` / `timestamp`），
+SessionManager 持有当前会话并负责 map / 指针 / 文件三者一致。
 _Avoid_: 会话文件、session_map
 
 **Request context**:
 最近一次模型请求的上下文记录（`RequestContext`）：system prompt、工具 schema、provider / model /
-思考档位 / max_tokens 与捕获时间；作为会话文件首行记录保存，供 `/export` 展示模型实际收到的内容，
-无记录时导出侧重建并标注。
+思考档位 / max_tokens 与捕获时间；作为会话文件里的记录行保存（位于首行 `session_meta` 之后、
+消息之前），供 `/export` 展示模型实际收到的内容，无记录时导出侧重建并标注。
 _Avoid_: 请求快照、system prompt 副本、请求记录文件
 
 **Compact trigger threshold**:

@@ -4,11 +4,12 @@ Skills Module
 import json
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any, Callable, Literal
 
 import yaml
 
 from core.config import GLOBAL_SKILLS_DIR, PATHS, PROJECT_SKILL_DIR
+from core.shared.file_io import update_json
 from core.shared.logger import get_logger
 from core.template import SKILL_MESSAGE_TEMPLATE
 
@@ -99,18 +100,21 @@ def _read_state() -> tuple[set[str], str | None]:
     return set(disabled), None
 
 
-def _write_state(disabled: set[str]) -> None:
-    """把禁用技能名集合写入 .skills.json。
+def _update_state(mutate: Callable[[dict], None]) -> None:
+    """写前先读：对 .skills.json 应用本次改动（其他进程写入的禁用名保持原样）。
+
+    状态文件缺失时按空状态起步；内容损坏时以空状态为基底重写（本次写入即修复）。
 
     Args:
-        disabled: 要写入的禁用技能名。
+        mutate: 接收磁盘最新状态 dict 并原地修改本次改动。
     """
     state_file = PATHS.SKILL_STATE_FILE
-    state_file.parent.mkdir(parents=True, exist_ok=True)
-    state_file.write_text(
-        json.dumps({"disabled": sorted(disabled)}, ensure_ascii=False, indent=4),
-        encoding="utf-8",
-    )
+    try:
+        update_json(state_file, mutate, default={"disabled": []})
+    except json.JSONDecodeError:
+        _LOGGER.warning(f"[Skill] state file unreadable, rewriting: {state_file.name}")
+        state_file.unlink(missing_ok=True)
+        update_json(state_file, mutate, default={"disabled": []})
 
 
 def _load_state() -> None:
@@ -162,8 +166,12 @@ def scan_skills() -> None:
         return
     _DISABLED -= stale
     _LOGGER.info(f"[Skill] pruned {len(stale)} stale disabled name(s): {sorted(stale)}")
+
+    def prune_stale(data: dict) -> None:
+        data["disabled"] = sorted(n for n in data.get("disabled", []) if n not in stale)
+
     try:
-        _write_state(_DISABLED)
+        _update_state(prune_stale)
     except OSError:
         _LOGGER.exception(f"[Skill] failed to persist pruned state to {PATHS.SKILL_STATE_FILE}; "
                           f"{len(stale)} stale name(s) still in memory only")
@@ -212,8 +220,17 @@ def set_skill_enabled(name: str, enabled: bool) -> tuple[bool, str]:
     else:
         _DISABLED.add(name)
         action = "Disabled"
+
+    def mutate(data: dict) -> None:
+        names = set(data.get("disabled", []))
+        if enabled:
+            names.discard(name)
+        else:
+            names.add(name)
+        data["disabled"] = sorted(names)
+
     try:
-        _write_state(_DISABLED)
+        _update_state(mutate)
     except Exception as exc:  # 文件系统 / 编码错误都回滚，不能让 UI 动作抛穿
         _DISABLED.clear()
         _DISABLED.update(before)

@@ -5,9 +5,10 @@ import core.config as config
 
 
 def _lines(session_manager):
-    """当前会话文件 → 逐行解析出的消息列表。"""
+    """当前会话文件 → 逐行解析出的消息列表（不含首行 session_meta 记录）。"""
     path = config.PATHS.SESSION_DIR / session_manager.current_session
-    return path, [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    records = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    return path, [record for record in records if record.get("type") != "session_meta"]
 
 
 def test_session_file_is_jsonl(session_manager):

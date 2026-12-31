@@ -41,16 +41,8 @@ def _json_files() -> dict[Path, dict]:
         PATHS.CUSTOM_MODEL_FILE: {},
         PATHS.MCP_CONFIG_FILE: {"mcpServers": {}},
         PATHS.PERMISSION_FILE: {},
+        PATHS.CRON_TASK_FILE: [],  # durable cron 任务列表（写前先读的 JSON 数组）
     }
-
-
-def _touch_files() -> tuple[Path, ...]:
-    """返回只创建空文件、不写默认内容的占位文件。
-
-    Returns:
-        需要 touch 的文件路径。
-    """
-    return (PATHS.SESSION_INDEX_FILE, PATHS.CRON_TASK_FILE)
 
 
 _booted = False
@@ -58,15 +50,13 @@ _boot_lock = threading.Lock()
 
 
 def init_harness() -> None:
-    """创建 .nano-harness 目录树与初始 JSON / 占位文件；幂等。"""
+    """创建 .nano-harness 目录树与初始 JSON 文件；幂等。"""
     for directory in _config_dirs():
         directory.mkdir(parents=True, exist_ok=True)
     for path, default in _json_files().items():
         if not path.exists():
             path.write_text(json.dumps(default, ensure_ascii=False, indent=4), encoding="utf-8")
             _LOGGER.info(f"[Bootstrap] created default config {path.name}")
-    for path in _touch_files():
-        path.touch(exist_ok=True)
 
 
 def bootstrap() -> None:

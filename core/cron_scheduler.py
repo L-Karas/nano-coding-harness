@@ -12,6 +12,7 @@ from dataclasses import dataclass, asdict
 from datetime import datetime
 
 from core.config import PATHS
+from core.shared.file_io import update_json
 from core.shared.logger import get_logger, preview
 
 _LOGGER = get_logger(__name__)
@@ -161,10 +162,30 @@ def validate_cron(cron_expression: str) -> str | None:
     return None
 
 
-def save_durable_jobs() -> None:
-    """把 durable 任务写入磁盘。"""
-    durable = [asdict(job) for job in SCHEDULED_JOBS.values() if job.durable]
-    PATHS.CRON_TASK_FILE.write_text(json.dumps(durable, indent=4), encoding="utf-8")
+def _save_job(job: "CronJob") -> None:
+    """写前先读：把一个 durable 任务写入（或更新）磁盘列表，其他进程写入的任务保持原样。
+
+    Args:
+        job: 要写入的任务。
+    """
+
+    def mutate(jobs: list) -> None:
+        jobs[:] = [item for item in jobs if item.get("id") != job.id] + [asdict(job)]
+
+    update_json(PATHS.CRON_TASK_FILE, mutate, default=[])
+
+
+def _remove_job(job_id: str) -> None:
+    """写前先读：从磁盘列表移除一个 durable 任务（不存在时为空操作）。
+
+    Args:
+        job_id: 任务 id。
+    """
+
+    def mutate(jobs: list) -> None:
+        jobs[:] = [item for item in jobs if item.get("id") != job_id]
+
+    update_json(PATHS.CRON_TASK_FILE, mutate, default=[])
 
 
 def load_durable_jobs() -> None:
@@ -217,7 +238,7 @@ def schedule_job(
         SCHEDULED_JOBS[job.id] = job
 
     if durable:
-        save_durable_jobs()
+        _save_job(job)
 
     _LOGGER.info(f"[Cron] scheduled {job.id} '{cron_expression}' durable={durable} "
                  f"recurring={recurring}")
@@ -240,7 +261,7 @@ def cancel_job(job_id: str) -> str:
         return f"Job {job_id} not found"
 
     if job.durable:
-        save_durable_jobs()
+        _remove_job(job.id)
 
     return f"Job {job_id} cancelled"
 
@@ -263,7 +284,7 @@ def cron_scheduler_loop() -> None:
                             SCHEDULED_JOBS.pop(job.id)
                             _LOGGER.info(f"[Cron] one-shot {job.id} consumed and removed")
                             if job.durable:
-                                save_durable_jobs()
+                                _remove_job(job.id)
                 except Exception:
                     _LOGGER.exception(f"[Cron] match failed for {job.id} '{job.cron}'")
 

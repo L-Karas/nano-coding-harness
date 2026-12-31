@@ -20,14 +20,13 @@ def test_init_harness_creates_files(tmp_path, monkeypatch):
                  "SESSION_DIR", "TOOL_RESULTS_DIR", "MCP_DIR"):
         dirs[name] = tmp_path / name
     for name in ("HARNESS_SETTING_FILE", "PROVIDER_AUTH_FILE", "CUSTOM_PROVIDER_FILE",
-                 "CUSTOM_MODEL_FILE", "MCP_CONFIG_FILE", "SESSION_INDEX_FILE", "CRON_TASK_FILE"):
+                 "CUSTOM_MODEL_FILE", "MCP_CONFIG_FILE", "CRON_TASK_FILE"):
         files[name] = tmp_path / f"{name}.tmp"
     monkeypatch.setattr(bootstrap_mod, "_config_dirs", lambda: tuple(dirs.values()))
     monkeypatch.setattr(bootstrap_mod, "_json_files",
                         lambda: {files["HARNESS_SETTING_FILE"]: {"default_model": "p:m"},
-                                 files["PROVIDER_AUTH_FILE"]: {}})
-    monkeypatch.setattr(bootstrap_mod, "_touch_files",
-                        lambda: (files["SESSION_INDEX_FILE"], files["CRON_TASK_FILE"]))
+                                 files["PROVIDER_AUTH_FILE"]: {},
+                                 files["CRON_TASK_FILE"]: []})
 
     init_harness()
     init_harness()  # 幂等
@@ -36,7 +35,7 @@ def test_init_harness_creates_files(tmp_path, monkeypatch):
     assert json.loads(files["HARNESS_SETTING_FILE"].read_text(encoding="utf-8")) == {
         "default_model": "p:m"}
     assert files["PROVIDER_AUTH_FILE"].exists()
-    assert files["SESSION_INDEX_FILE"].exists() and files["CRON_TASK_FILE"].exists()
+    assert json.loads(files["CRON_TASK_FILE"].read_text(encoding="utf-8")) == []
 
 
 def test_extension_dir_is_bootstrapped():

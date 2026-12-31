@@ -20,8 +20,8 @@ class _FakeConfigManager:
     def load_config(cls):
         return SimpleNamespace(config=AgentConfig())
 
-    def save_config(self):
-        type(self).saved.append(self.config.model_dump())
+    def save_config(self, changes):
+        type(self).saved.append(changes)
 
     saved: list[dict] = []
 

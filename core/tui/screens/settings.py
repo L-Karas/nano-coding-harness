@@ -408,10 +408,13 @@ class SettingsScreen(_ArrowNav, ModalScreen[None]):
         self._editing = None
 
     def _save(self) -> None:
-        """校验全部字段并落盘；成功后退出编辑态、留在窗内（Esc 才关窗）。"""
+        """校验全部字段并落盘（只写入相对打开时发生变化的字段）；成功后退出编辑态、留在窗内。"""
         try:
             config = AgentConfig(**self._values())
-            AgentConfigManager(config).save_config()
+            changes = {name: value for name, value in config.model_dump().items()
+                       if getattr(self._config, name) != value}
+            if changes:
+                AgentConfigManager(config).save_config(changes=changes)
         except Exception as exc:
             _LOGGER.exception("[Settings] save failed: AgentConfig validation or write_config error")
             self.app.notify(f"Settings not saved: {_error_text(exc)}",

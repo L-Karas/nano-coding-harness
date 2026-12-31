@@ -1,8 +1,6 @@
 """fork 链路（/fork 依赖）：load_user_messages 只取用户消息；fork_session 取选中消息之前的
 前缀并落盘（重读不丢历史）、排除选中消息、标题 "[Fork] "+内容（压平空白、不截断，截断在渲染侧）；
-选中首条消息（前缀为空）不建会话文件/索引；未知 id 返回 None 且不动当前会话。"""
-import json
-
+选中首条消息（前缀为空）不建会话文件；未知 id 返回 None 且不动当前会话。"""
 import core.config as config
 
 
@@ -20,10 +18,9 @@ def _read_back(session_manager, session_id):
     return session_manager.load_session(session_id)
 
 
-def _index_ids(session_manager):
-    """会话索引文件里的会话 id 列表（直接读文件，避免 load_session_list 改动会话映射表）"""
-    path = config.PATHS.SESSION_INDEX_FILE
-    return [json.loads(line)["id"] for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+def _session_ids(session_manager):
+    """会话目录里的会话文件名列表（直接扫目录，避免 load_session_list 改动会话映射表）"""
+    return [path.name for path in config.PATHS.SESSION_DIR.glob("session-*.jsonl")]
 
 
 def test_load_user_messages_returns_only_user_messages(session_manager):
@@ -69,13 +66,13 @@ def test_fork_session_from_first_user_message_creates_no_file_or_index(session_m
     assert forked is not None and forked.messages == []
     assert session_manager.current_session == forked.id
     assert not (config.PATHS.SESSION_DIR / forked.id).exists(), "空 fork 不应建会话文件"
-    assert forked.id not in _index_ids(session_manager), "空 fork 不应写会话索引"
+    assert forked.id not in _session_ids(session_manager), "空 fork 不应建会话文件"
 
-    # 首条消息落盘时才建档、入索引
+    # 首条消息落盘时才建档
     session_manager.add_message({"role": "user", "content": "u1-edited"})
     assert forked.title == "[Fork] u1", "空前缀 fork 的标题同样固定，不被首条消息改写"
     assert (config.PATHS.SESSION_DIR / forked.id).exists()
-    assert forked.id in _index_ids(session_manager)
+    assert forked.id in _session_ids(session_manager)
     assert [m.content for m in _read_back(session_manager, forked.id).messages] == ["u1-edited"]
 
 

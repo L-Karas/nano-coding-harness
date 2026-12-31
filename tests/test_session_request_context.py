@@ -49,8 +49,9 @@ def _session_path(manager):
 
 
 def _records(manager):
-    """当前会话文件 → 逐行解析出的 JSON 记录列表。"""
-    return [json.loads(line) for line in _session_path(manager).read_text(encoding="utf-8").splitlines()]
+    """当前会话文件 → 逐行解析出的 JSON 记录列表（不含首行 session_meta 记录）。"""
+    records = [json.loads(line) for line in _session_path(manager).read_text(encoding="utf-8").splitlines()]
+    return [record for record in records if record.get("type") != "session_meta"]
 
 
 # ---------- SessionManager：会话文件首行的请求上下文记录 ----------
@@ -116,12 +117,15 @@ def test_update_messages_keeps_request_context(session_manager):
     assert session_manager.load_session().request_context.system_prompt == "SYS PROMPT"
 
 
-def test_session_index_omits_request_context(session_manager):
+def test_session_meta_line_omits_request_context(session_manager):
+    """首行 session_meta 只放元数据：请求上下文记录独立成行，不混进 meta。"""
     session_manager.add_message({"role": "user", "content": "hi"})
     session_manager.save_request_context(_context())
-    session_manager.add_message({"role": "assistant", "content": "ok"})  # 触发索引重写（内存里有记录）
-    index_line = config.PATHS.SESSION_INDEX_FILE.read_text(encoding="utf-8").splitlines()[0]
-    assert "request_context" not in json.loads(index_line)
+    session_manager.add_message({"role": "assistant", "content": "ok"})  # 追加消息（内存里有记录）
+    meta_line = _session_path(session_manager).read_text(encoding="utf-8").splitlines()[0]
+    meta = json.loads(meta_line)
+    assert meta["type"] == "session_meta" and "request_context" not in meta
+    assert meta["title"] == "hi"
 
 
 def test_save_request_context_without_current_session_returns_false(session_manager):

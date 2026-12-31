@@ -77,11 +77,24 @@ web search 与网页提取用的 API key，与模型 provider 的 `core/client/`
 | `~/.agents/skills/<name>/SKILL.md` / `.nano-harness/skills/<name>/SKILL.md` / `.agents/skills/<name>/SKILL.md` | 技能清单三来源（global / user / project，同名 project > user > global；YAML frontmatter + 正文） |
 | `.nano-harness/.memory/<workdir>/*.json` | 当前工作目录的长期记忆（`scope=local`，默认）：`id / title / content / mem_type / created_at / updated_at`（scope 由目录决定，不落盘）；`<workdir>` 命名规则同会话目录，生命周期与注入预算见 [ADR-0019](adr/0019-memory-lifecycle.md)，作用域见 [ADR-0015](adr/0015-memory-scope-per-workdir.md) |
 | `.nano-harness/.memory/global-memories/*.json` | 跨工作目录共享的长期记忆（`scope=global`），文件格式同上 |
-| `.nano-harness/.session/<workdir>/` | 按工作目录分目录的会话目录：`session-<ts>.jsonl` 会话文件（每行一条记录：消息行带 `role`；首行可有一条 `{"type": "request_context", ...}` 记录，保存最近一次模型请求的 system prompt、工具 schema、provider / model / 思考档位 / max_tokens，内容未变不重写，`/export` 读取，fork 不继承，见 [ADR-0018](adr/0018-request-context.md)）+ `session_index.jsonl` 索引。`<workdir>` 由工作目录绝对路径格式化而来：路径分隔符与盘符冒号转 `_`、空格转 `-`（如 `E:\AI-Programs\nano-harness` → `E__AI-Programs_nano-harness`）；转义有损（可能碰撞），超长路径受文件名长度限制，详见 [ADR-0011](adr/0011-session-directory-per-workdir.md) |
+| `.nano-harness/.session/<workdir>/` | 按工作目录分目录的会话目录：`session-<ts>.jsonl` 会话文件（每行一条记录：首行是 `{"type": "session_meta", "title": ..., "timestamp": ...}` 元数据记录（`timestamp` 为会话时间戳，重写时更新）；其后可有一条 `{"type": "request_context", ...}` 记录，保存最近一次模型请求的 system prompt、工具 schema、provider / model / 思考档位 / max_tokens，内容未变不重写，`/export` 读取，fork 不继承，见 [ADR-0018](adr/0018-request-context.md)；其余每行一条消息，带 `role`）。会话列表由扫描本目录投影得出（元数据取会话文件首行 `session_meta` 记录；不再有 `session_index.jsonl` 索引，见 [ADR-0021](adr/0021-cross-process-shared-state.md)）。`<workdir>` 由工作目录绝对路径格式化而来：路径分隔符与盘符冒号转 `_`、空格转 `-`（如 `E:\AI-Programs\nano-harness` → `E__AI-Programs_nano-harness`）；转义有损（可能碰撞），超长路径受文件名长度限制，详见 [ADR-0011](adr/0011-session-directory-per-workdir.md) |
 | `.nano-harness/exports/` | `/export` 的导出产物：`session-export-<YYYY-MM-DD_HH-MM-SS>-<会话短 id>.html`（同名追加 `-2` / `-3` …，不覆盖既有文件）；自包含单文件 HTML，无外部资源 |
 | `.nano-harness/.scheduled_tasks.json` | 持久化 cron 任务 |
 | `.nano-harness/.task_outputs/tool_results/` | 超长工具输出落盘文件 |
 | `.nano-harness/log/<YYYY-MM-DD>/<module>.log` | 各模块日志，按天分目录（跨天自动切到新目录，只保留最近 10 天的日期目录） |
+
+## 跨进程共享（同机多实例）
+
+同一台机器上的多个进程（同一工作目录的多个 TUI 实例、后台进程）共享同一批持久化文件：
+`prod` 模式下根目录下的配置文件由所有项目、所有实例共享；会话目录按工作目录隔离，但同一
+工作目录的多个实例共享同一目录。约定见 [ADR-0021](adr/0021-cross-process-shared-state.md)：
+
+- **配置类 JSON 状态文件：写前先读，不加锁**。所有写入经 `update_json`：读盘最新内容 →
+  只应用本次改动（单条目增删，或 `/settings` 中相对原值发生变化的字段）→ 原子写回；
+  其他进程的改动保持原样。读盘与 `os.replace` 之间的毫秒级窗口不做互斥（明确接受）。
+- **会话文件不做跨进程协调**：同一会话被多个进程同时使用、占用标识与删除保护等问题记录在
+  [`known-issues.md`](known-issues.md)。
+- 写入失败（磁盘满、权限不足等）只记日志，不向 UI 提示。
 
 ## `/settings` 参数一览
 

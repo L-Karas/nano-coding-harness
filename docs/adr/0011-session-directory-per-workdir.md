@@ -25,3 +25,6 @@ accepted
   的明确命名约定。
 - **自动迁移旧会话**（拒绝）：个人项目不需要为兼容旧布局保留迁移逻辑；旧文件留在原处，
   不做静默移动。
+
+注：`session_index.jsonl` 与 `SESSION_INDEX_FILE` 已由 [ADR-0021](0021-cross-process-shared-state.md)
+下线（元数据改为会话文件首行的 `session_meta` 记录），本 ADR 中关于索引的表述仅保留历史语境。

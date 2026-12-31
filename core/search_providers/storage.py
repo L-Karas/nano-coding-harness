@@ -8,8 +8,10 @@
 from __future__ import annotations
 
 import json
+from typing import Callable
 
 from core.config import PATHS
+from core.shared.file_io import update_json
 from core.shared.logger import get_logger
 
 _LOGGER = get_logger(__name__)
@@ -36,51 +38,52 @@ def load_api_keys() -> dict[str, dict]:
     return data
 
 
-def _save(data: dict[str, dict]) -> None:
-    """整份回写凭证文件（UTF-8 / 中文不转义 / 4 空格缩进，同模型注册表）。
+def _update(mutate: Callable[[dict], None]) -> None:
+    """写前先读并原子写回凭证文件；失败记日志后上抛。
 
     Args:
-        data: 要写入的完整凭证表。
+        mutate: 接收磁盘最新凭证表并原地修改本次改动。
 
     Raises:
-        OSError: 写盘失败（目录不可写等），由调用方处理。
+        OSError: 写盘失败。
     """
     path = PATHS.WEB_SEARCH_AUTH_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        path.write_text(json.dumps(data, ensure_ascii=False, indent=4), encoding="utf-8")
+        update_json(path, mutate)
     except Exception:
-        _LOGGER.exception(f"[Web Search Auth] write failed: {path} ({len(data)} provider(s))")
+        _LOGGER.exception(f"[Web Search Auth] write failed: {path}")
         raise
 
 
 def save_api_key(provider: str, api_key: str) -> None:
-    """写入 / 覆盖某提供方的 API key 并落盘。
+    """写入 / 覆盖某提供方的 API key 并落盘（写前先读：只动该 provider 的条目）。
 
     Args:
         provider: 提供方名称。
         api_key: 要保存的 API key。
 
     Raises:
-        OSError: 写盘失败（透传 _save）。
+        OSError: 写盘失败。
     """
-    data = load_api_keys()
-    data[provider] = {"api_key": api_key}
-    _save(data)
+    def mutate(data: dict) -> None:
+        data[provider] = {"api_key": api_key}
+
+    _update(mutate)
     _LOGGER.info(f"[Web Search Auth] saved credential for {provider} to {PATHS.WEB_SEARCH_AUTH_FILE}")
 
 
 def delete_api_key(provider: str) -> None:
-    """删除某提供方的 API key（幂等：文件里没有该项时为空操作、不写盘）。
+    """删除某提供方的 API key（写前先读：只删该 provider 的条目；幂等）。
+
+    文件里没有该项时为空操作、不写盘。
 
     Args:
         provider: 提供方名称。
 
     Raises:
-        OSError: 写盘失败（透传 _save）。
+        OSError: 写盘失败。
     """
-    data = load_api_keys()
-    if data.pop(provider, None) is None:
+    if provider not in load_api_keys():
         return
-    _save(data)
+    _update(lambda data: data.pop(provider, None))
     _LOGGER.info(f"[Web Search Auth] removed credential for {provider} from {PATHS.WEB_SEARCH_AUTH_FILE}")

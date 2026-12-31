@@ -122,7 +122,7 @@ def test_manager_save_load_roundtrip(tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod, "CONFIGMANAGER", AgentConfigManager(AgentConfig()))
 
     mgr = AgentConfigManager(AgentConfig(default_model="p:m"))
-    mgr.save_config()
+    mgr.save_config(mgr.config.model_dump())
     assert setting_file.exists()
 
     loaded = AgentConfigManager.load_config()
@@ -134,8 +134,25 @@ def test_save_config_refreshes_runtime_singleton(tmp_path, monkeypatch):
     monkeypatch.setattr(config_mod.PATHS, "HARNESS_SETTING_FILE", tmp_path / ".settings.json")
     monkeypatch.setattr(config_mod, "CONFIGMANAGER",
                         AgentConfigManager(AgentConfig(default_max_tokens=1_111)))
-    AgentConfigManager(AgentConfig(default_max_tokens=2_222)).save_config()
+    AgentConfigManager(AgentConfig(default_max_tokens=2_222)).save_config(
+        changes={"default_max_tokens": 2_222})
     assert config_mod.CONFIGMANAGER.config.default_max_tokens == 2_222
+
+
+def test_save_config_patches_only_changed_fields(tmp_path, monkeypatch):
+    """写前先读：只覆盖 changes 里的字段，磁盘上其他字段保持原样。"""
+    setting_file = tmp_path / ".settings.json"
+    setting_file.write_text(json.dumps({"default_model": "p:m", "max_retries": 7}), encoding="utf-8")
+    monkeypatch.setattr(config_mod.PATHS, "HARNESS_SETTING_FILE", setting_file)
+    monkeypatch.setattr(config_mod, "CONFIGMANAGER", AgentConfigManager(AgentConfig()))
+
+    mgr = AgentConfigManager(AgentConfig(default_model="p:m", max_retries=9))
+    mgr.save_config(changes={"max_retries": 9})
+
+    disk = json.loads(setting_file.read_text(encoding="utf-8"))
+    assert disk["default_model"] == "p:m", "未在本次改动中的字段保持磁盘原值"
+    assert disk["max_retries"] == 9
+    assert config_mod.CONFIGMANAGER.config.max_retries == 9
 
 
 def test_load_missing_file_uses_defaults(tmp_path, monkeypatch):
@@ -165,7 +182,7 @@ def test_format_workdir_name_requires_absolute_path():
 
 
 def test_session_dir_is_scoped_by_workdir():
-    """会话保存到 .session/<格式化工作目录>/，索引文件也跟随该目录。"""
+    """会话保存到 .session/<格式化工作目录>/（会话元数据在会话文件首行，不再有独立索引文件）。"""
     name = config_mod.format_workdir_name(config_mod.WORKDIR)
     assert "\\" not in name
     assert "/" not in name
@@ -173,7 +190,7 @@ def test_session_dir_is_scoped_by_workdir():
     assert config_mod.PATHS.SESSION_ROOT_DIR == config_mod.PATHS.HARNESS_CONFIG_DIR / ".session"
     assert config_mod.PATHS.SESSION_DIR.parent == config_mod.PATHS.SESSION_ROOT_DIR
     assert config_mod.PATHS.SESSION_DIR.name == name
-    assert config_mod.PATHS.SESSION_INDEX_FILE == config_mod.PATHS.SESSION_DIR / "session_index.jsonl"
+    assert not hasattr(config_mod.PATHS, "SESSION_INDEX_FILE")
 
 
 def test_memory_dirs_are_scoped_by_workdir():

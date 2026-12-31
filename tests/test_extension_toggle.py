@@ -153,10 +153,10 @@ def test_manifest_write_failure_keeps_config_and_runtime_state(tmp_path, monkeyp
     load_extensions(tmp_path)
     before = (folder / "extension.json").read_text(encoding="utf-8")
 
-    def _fail(_path, _data):
+    def _fail(*_args, **_kwargs):
         raise OSError("disk full")
 
-    monkeypatch.setattr(loader, "_write_manifest", _fail)
+    monkeypatch.setattr(loader, "update_json", _fail)
     result = toggle_extension("demo")
 
     assert result.ok is False
