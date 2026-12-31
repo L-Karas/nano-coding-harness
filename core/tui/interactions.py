@@ -121,13 +121,16 @@ class _DockInteractions:
         """
         if not self._pending_confirm():
             return False
-        if not self._turn_active() and self._confirm_still_valid():
+        premise_valid = self._confirm_still_valid()
+        if not self._turn_active() and premise_valid:
             return False
         _LOGGER.info("[Confirm] pending confirmation expired (turn active or premise no longer holds); "
                      "treated as no")
+        reason = "all background work has finished" if not premise_valid else "a turn is now running"
         self._clear_confirm()
         expired = self.ask_panel.cancel()
         if expired:
+            self._notify(f"Confirmation dismissed — {reason}", title="ℹ️ Confirm")
             self._after_ask(True)
         return expired
 
@@ -211,14 +214,12 @@ class _DockInteractions:
 
     def _confirm_cancel_running_work(self) -> None:
         """跨回合 Esc：有可取消的运行中后台任务 / 子代理时，弹 Yes/No 确认取消全部。"""
-        work_ids = self._cancellable_work_ids()
-        if not work_ids:
+        if not self._cancellable_work_ids():
             return
-        expected = frozenset(work_ids)  # 问句中的 n 以该快照为准；集合变化即前提失效
         self._open_confirm(
-            f"Cancel {len(work_ids)} running background task(s)?",
-            lambda: self._cancel_work_ids(work_ids),
-            still_valid=lambda: frozenset(self._cancellable_work_ids()) == expected)
+            "Cancel all running background task(s)?",
+            lambda: self._cancel_work_ids(self._cancellable_work_ids()),
+            still_valid=lambda: bool(self._cancellable_work_ids()))
 
     def _cancellable_work_ids(self) -> list[str]:
         """取当前可指名取消的后台任务 / 子代理 id（与右栏 ■ 同一 cancel_work 通道）。

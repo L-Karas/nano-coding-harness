@@ -20,9 +20,12 @@ Todos、后台任务与子代理存于进程级 `RuntimeState`（ADR-0004 / ADR-
   Esc 等价于 No）；确认挂起期间输入栏禁用、焦点在列表，状态行显示问句与操作提示
   （`{question}  ↑/↓ Yes/No · Enter confirm · Esc cancel`），不插聊天卡片。挂起确认时若有权限
   确认 / clarify 请求到来，先按 No 取消确认（丢弃 Yes 动作）再接受新请求。挂起确认的前提失效时
-  同样按 No 自动收起并丢弃 Yes 动作：回合开始（含 auto_loop 自动回合），或确认依赖的运行中
-  后台工作发生变化（会话切换 / 删除按 `running_work_count()` 与发起时不一致判定，跨回合 Esc 按
-  发起时的可取消集合变化判定）；由 `_progress_sync` 1s 轮询实时重算触发。
+  同样按 No 自动收起并丢弃 Yes 动作：回合开始（含 auto_loop 自动回合），或全部后台工作已完成
+  （会话切换 / 删除按 `has_running_background()` 为 False 判定，跨回合 Esc 按当前已无可取消
+  条目判定）；确认问句不显示数量，统一用 all（`Cancel all running background task(s)?` 等），
+  覆盖挂起期间后台任务数量的变化；由 `_progress_sync` 1s 轮询实时重算触发，收起时 toast 告知
+  原因（`Confirmation dismissed — all background work has finished` /
+  `Confirmation dismissed — a turn is now running`，title `ℹ️ Confirm`），避免被误认为界面异常。
 - **清场**：确认（或无需确认）后 `RuntimeState.drain_work()` 在锁内取走运行中条目与已完成未消费
   的结果，清空 todos / background / background_results / subagents / cancels，锁外逐个投递取消
   （投递失败只记 warning）；`drain_notifications()` 把运行中的记为 `cancelled`
@@ -37,8 +40,9 @@ Todos、后台任务与子代理存于进程级 `RuntimeState`（ADR-0004 / ADR-
   返回 True 表示宿主接管——有运行中后台工作时弹窗 `dismiss` 回主屏弹确认，Yes 后清场、删除
   会话并清板。
 - **跨回合 Esc**：无挂起询问且无回合（`turn.busy` 或 `_agent_running()`）时，若存在挂着取消句柄的
-  运行中后台任务 / 子代理，按 Esc 弹同一 Yes/No 确认 `Cancel {n} running background task(s)?`
-  （n 为可取消条目数）；Yes 逐个 `cancel_work`（与右栏 ■ 同一通道）并 toast 告知实际取消数量。
+  运行中后台任务 / 子代理，按 Esc 弹同一 Yes/No 确认 `Cancel all running background task(s)?`；
+  Yes 逐个 `cancel_work` 当前仍在运行的全部可取消条目（与右栏 ■ 同一通道）并 toast 告知实际
+  取消数量。
   cancelled 结果沿既有
   通知通道注入当前会话并可自动开一轮（ADR-0009 不变）。有前台 / 自动回合或挂起询问时 Esc 保持
   原行为。

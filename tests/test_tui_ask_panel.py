@@ -57,13 +57,13 @@ def test_confirm_prompts_yes_no_list_default_no_and_question_on_status():
     async def main() -> None:
         async with chat_app(size=(100, 32)) as (app, pilot):
             ran: list[str] = []
-            app._open_confirm("Cancel 1 running background task(s)?", lambda: ran.append("yes"),
+            app._open_confirm("Cancel all running background task(s)?", lambda: ran.append("yes"),
                               still_valid=lambda: True)
             await pilot.pause()
             assert app.parts.perm.styles.display == "block"
             assert app.parts.perm.highlighted == 1, "默认高亮 No"
             assert _prompt(app).disabled, "确认挂起时输入条禁用"
-            assert "Cancel 1 running background task(s)?" in _status(app)._text
+            assert "Cancel all running background task(s)?" in _status(app)._text
 
             app._answer("no")
             await pilot.pause()
@@ -71,7 +71,7 @@ def test_confirm_prompts_yes_no_list_default_no_and_question_on_status():
             assert app.parts.perm.styles.display == "none"
             assert not _prompt(app).disabled, "确认收起后恢复输入条"
 
-            app._open_confirm("Cancel 2 running background task(s)?", lambda: ran.append("yes2"),
+            app._open_confirm("Cancel all running background task(s)?", lambda: ran.append("yes2"),
                               still_valid=lambda: True)
             await pilot.pause()
             await pilot.press("up")  # 高亮 Yes

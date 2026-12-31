@@ -105,16 +105,15 @@ class _CommandFlow:
         无运行中后台工作时立即清场（旧会话写注入通知、清 todo）并清板，弹窗继续 delete_session；
         有运行中后台工作时关闭弹窗，回到主屏用 Yes/No 确认后再清场、删除并清板。
         """
-        count = self._runtime_state.snapshot().running_work_count()
-        if not count:
+        if not self._runtime_state.snapshot().has_running_background():
             self._flush_runtime_work()
             self.board.clear()
             return False
         self.screen.dismiss((None, False))  # 关掉 /sessions 弹窗，主屏弹确认
         self._open_confirm(
-            f"Cancel {count} running background task(s) and delete this session?",
+            "Cancel all running background task(s) and delete this session?",
             lambda: self._delete_current_session(session_id),
-            still_valid=lambda: self._runtime_state.snapshot().running_work_count() == count)
+            still_valid=lambda: self._runtime_state.snapshot().has_running_background())
         return True
 
     def _delete_current_session(self, session_id: str) -> None:
@@ -157,7 +156,7 @@ class _CommandFlow:
             return
         self._request_session_switch(
             lambda: self._fork_from_message(message_id, messages),
-            "Cancel {n} running background task(s) and fork a new session?")
+            "Cancel all running background task(s) and fork a new session?")
 
     def _fork_from_message(self, message_id: str, messages: list[Any]) -> None:
         """分叉新会话并重放历史、原文填回输入条（确认后的切换动作）。
@@ -348,7 +347,7 @@ class _CommandFlow:
             return
         self._request_session_switch(
             lambda: self._reload_history(session_id),
-            "Cancel {n} running background task(s) and switch session?")
+            "Cancel all running background task(s) and switch session?")
 
     # ---------- 会话切换统一流程 ----------
 
@@ -357,17 +356,16 @@ class _CommandFlow:
 
         Args:
             action: 真正的切换动作（reset + 清板 / 载入历史 / 删除当前会话 / 分叉）。
-            question: 确认问句模板；`{n}` 替换为运行中的后台任务与子代理数量。
+            question: 确认问句（不含数量；用 all 覆盖挂起期间后台任务数量的变化）。
 
         无运行中后台工作时直接清场并切换（不确认）。
         """
-        count = self._runtime_state.snapshot().running_work_count()
-        if not count:
+        if not self._runtime_state.snapshot().has_running_background():
             self._commit_session_switch(action)
             return
-        self._open_confirm(question.format(n=count),
+        self._open_confirm(question,
                            lambda: self._commit_session_switch(action),
-                           still_valid=lambda: self._runtime_state.snapshot().running_work_count() == count)
+                           still_valid=lambda: self._runtime_state.snapshot().has_running_background())
 
     def _commit_session_switch(self, action: Callable[[], None]) -> None:
         """执行切换：先清场（旧会话写注入通知、清空运行时状态与 todos），再执行 action。
@@ -429,7 +427,7 @@ class _CommandFlow:
         elif cmd == "/new":
             self._request_session_switch(
                 self._new_session,
-                "Cancel {n} running background task(s) and start a new session?")
+                "Cancel all running background task(s) and start a new session?")
         else:
             return self._send_user_query(query)
         return True

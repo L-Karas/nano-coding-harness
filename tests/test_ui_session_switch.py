@@ -107,7 +107,7 @@ def test_new_session_with_running_background_confirms_and_flushes_old_session(se
 
             view = app.asks.view()
             assert view is not None and view.request.kind is AskKind.CONFIRM
-            assert "Cancel 1 running background task(s) and start a new session?" in _status_text(app)
+            assert "Cancel all running background task(s) and start a new session?" in _status_text(app)
             assert app.parts.perm.styles.display == "block" and app.parts.perm.highlighted == 1
             assert prompt.disabled, "确认挂起时输入栏禁用"
             assert cancelled == [] and session_manager.current_session == old_id
@@ -196,7 +196,7 @@ def test_sessions_pick_switches_after_confirm_and_flushes_old_session(session_ma
                 await pilot.pause()
                 view = app.asks.view()
                 assert view is not None and view.request.kind is AskKind.CONFIRM
-                assert "Cancel 1 running background task(s) and switch session?" in _status_text(app)
+                assert "Cancel all running background task(s) and switch session?" in _status_text(app)
                 assert session_manager.current_session == old_id, "Yes 前不切换"
 
                 await pilot.press("up")
@@ -251,7 +251,7 @@ def test_escape_cross_turn_confirms_before_cancelling_background():
             await pilot.pause()
             view = app.asks.view()
             assert view is not None and view.request.kind is AskKind.CONFIRM
-            assert "Cancel 2 running background task(s)?" in _status_text(app)
+            assert "Cancel all running background task(s)?" in _status_text(app)
             assert cancelled == []
 
             await pilot.press("escape")  # No
@@ -287,7 +287,7 @@ def test_permission_preempts_pending_confirm_and_discards_action():
         state = RuntimeState()
         async with chat_app(runtime_state=state) as (app, pilot):
             ran: list[str] = []
-            app._open_confirm("Cancel 1 running background task(s)?", lambda: ran.append("yes"),
+            app._open_confirm("Cancel all running background task(s)?", lambda: ran.append("yes"),
                               still_valid=lambda: True)
             await pilot.pause()
             assert app.asks.view().request.kind is AskKind.CONFIRM
@@ -445,6 +445,9 @@ def test_escape_confirm_expires_when_background_work_completes():
             assert cancelled == [], "自动收起不执行取消"
             assert "Cancel" not in _status_text(app)
             assert not app._prompt().disabled, "确认收起后输入栏恢复可用"
+            toasts = [n for n in app._notifications if n.title == "ℹ️ Confirm"]
+            assert any("all background work has finished" in n.message for n in toasts), \
+                "自动收起需 toast 告知原因，避免被误认为 bug"
 
     asyncio.run(main())
 
@@ -471,6 +474,8 @@ def test_escape_confirm_expires_when_auto_turn_starts():
             assert "Cancel" not in _status_text(app)
             assert app._prompt().placeholder == BUSY_PLACEHOLDER
             assert not app._prompt().disabled
+            assert any("a turn is now running" in n.message for n in app._notifications), \
+                "自动收起需 toast 告知原因"
 
     asyncio.run(main())
 
@@ -489,7 +494,7 @@ def test_escape_confirm_expires_via_poll_during_auto_turn_status_context():
 
                 app.action_deny_permission()
                 await pilot.pause()
-                assert "Cancel 1 running background task(s)?" in _status_text(app)
+                assert "Cancel all running background task(s)?" in _status_text(app)
 
                 state.complete_background(bg, ToolResult(content="ok"))
                 runtime.running = True  # auto_loop 自动回合开始
@@ -500,12 +505,44 @@ def test_escape_confirm_expires_via_poll_during_auto_turn_status_context():
 
                 await pilot.pause()
                 assert _status_text(app) == "", "上下文退出后回到空闲状态，不残留确认问句"
+                assert any("Confirmation dismissed" in n.message for n in app._notifications)
 
     asyncio.run(main())
 
 
-def test_escape_confirm_expires_when_cancellable_set_changes():
-    """确认问句的 n 以发起时的可取消集合为准：有一条完成后集合变化，确认按 No 收起。"""
+def test_escape_confirm_stays_until_all_background_work_completes():
+    """多条后台工作中只完成一条：确认保留（问句用 all 覆盖数量变化）；全部完成后自动按 No 收起。"""
+    async def main() -> None:
+        state = RuntimeState()
+        async with chat_app(runtime_state=state) as (app, pilot):
+            bg1 = state.allocate_background_id()
+            bg2 = state.allocate_background_id()
+            for bg in (bg1, bg2):
+                state.register_background(bg, "terminal(pytest)")
+                state.attach_cancel(bg, lambda: None)
+
+            app.action_deny_permission()
+            await pilot.pause()
+            assert "Cancel all running background task(s)?" in _status_text(app)
+
+            state.complete_background(bg1, ToolResult(content="ok"))
+            app._progress_sync()
+            await pilot.pause()
+            assert app.asks.view() is not None, "仍有后台工作：确认不收起"
+            assert not any(n.title == "ℹ️ Confirm" for n in app._notifications)
+
+            state.complete_background(bg2, ToolResult(content="ok"))
+            app._progress_sync()
+            await pilot.pause()
+            assert app.asks.view() is None, "全部后台工作结束：确认自动按 No 收起"
+            assert "Cancel" not in _status_text(app)
+            assert any("all background work has finished" in n.message for n in app._notifications)
+
+    asyncio.run(main())
+
+
+def test_escape_confirm_yes_cancels_all_remaining_after_partial_completion():
+    """部分完成后选 Yes：取消当前仍在运行的全部可取消条目（问句用 all 覆盖数量变化）。"""
     async def main() -> None:
         state = RuntimeState()
         async with chat_app(runtime_state=state) as (app, pilot):
@@ -518,20 +555,24 @@ def test_escape_confirm_expires_when_cancellable_set_changes():
 
             app.action_deny_permission()
             await pilot.pause()
-            assert "Cancel 2 running background task(s)?" in _status_text(app)
-
             state.complete_background(bg1, ToolResult(content="ok"))
             app._progress_sync()
             await pilot.pause()
+            assert app.asks.view() is not None
 
-            assert app.asks.view() is None, "可取消集合变化：确认自动按 No 收起"
-            assert cancelled == [], "自动收起不执行取消"
+            await pilot.press("up")
+            await pilot.press("enter")
+            await pilot.pause()
+            assert cancelled == [bg2], "Yes 只取消仍在运行的可取消条目"
+            assert app.asks.view() is None
+            assert any("Cancelled 1 running background task(s)" in n.message
+                       for n in app._notifications)
 
     asyncio.run(main())
 
 
-def test_session_switch_confirm_expires_when_background_work_completes(session_manager):
-    """/new 确认挂起期间后台工作完成：确认自动按 No 收起，不切换会话。"""
+def test_session_switch_confirm_stays_until_all_background_work_completes(session_manager):
+    """/new 确认挂起期间部分后台工作完成不收起；全部完成后自动按 No 收起，不切换会话。"""
     async def main() -> None:
         state = RuntimeState()
         async with chat_app(runtime_state=state) as (app, pilot):
@@ -539,22 +580,30 @@ def test_session_switch_confirm_expires_when_background_work_completes(session_m
             session_manager.new_session()
             session_manager.add_message({"role": "user", "content": "hi"})
             current = session_manager.current_session
-            bg = state.allocate_background_id()
-            state.register_background(bg, "terminal(pytest)")
-            state.attach_cancel(bg, lambda: None)
+            bg1 = state.allocate_background_id()
+            bg2 = state.allocate_background_id()
+            for bg in (bg1, bg2):
+                state.register_background(bg, "terminal(pytest)")
+                state.attach_cancel(bg, lambda: None)
 
             prompt = app._prompt()
             prompt.text = "/new"
             await pilot.press("enter")
             await pilot.pause()
             assert app.asks.view() is not None
+            assert "Cancel all running background task(s) and start a new session?" in _status_text(app)
 
-            state.complete_background(bg, ToolResult(content="ok"))
+            state.complete_background(bg1, ToolResult(content="ok"))
             app._progress_sync()
             await pilot.pause()
+            assert app.asks.view() is not None, "仍有后台工作：确认不收起"
 
+            state.complete_background(bg2, ToolResult(content="ok"))
+            app._progress_sync()
+            await pilot.pause()
             assert app.asks.view() is None
             assert "Cancel" not in _status_text(app)
             assert session_manager.current_session == current, "过期确认按 No：不执行切换"
+            assert any("all background work has finished" in n.message for n in app._notifications)
 
     asyncio.run(main())
