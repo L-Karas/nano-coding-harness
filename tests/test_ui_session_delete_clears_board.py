@@ -1,5 +1,5 @@
-"""删除当前会话时立即清空聊板（不等 /sessions 弹窗关闭）：SessionPickerScreen 删除
-当前会话会即刻回调 on_delete_current；ChatApp 以 board.clear 作为该回调。"""
+"""删除当前会话时先交宿主接管：SessionPickerScreen 删除当前会话回调 on_delete_current(session_id)；
+返回 False 时宿主已清板、弹窗继续删除并刷新；返回 True 时宿主接管（如关窗弹确认），弹窗停止本流程。"""
 import core.tui.commands as commands
 from core.tui import ui_textual
 from core.tui.screens import SessionPickerScreen
@@ -39,8 +39,12 @@ class _FakeManager:
         self.sessions = [s for s in self.sessions if s.id != sid]
 
 
-def _picker(manager, calls):
-    scr = SessionPickerScreen(manager, on_delete_current=lambda: calls.append("clear"))
+def _picker(manager, calls, *, handled: bool = False):
+    def _on_delete_current(sid):
+        calls.append(("clear", sid))
+        return handled
+
+    scr = SessionPickerScreen(manager, on_delete_current=_on_delete_current)
     scr._reload = lambda: calls.append("reload")  # 未挂载：不查询部件
     return scr
 
@@ -49,7 +53,7 @@ def test_delete_current_session_clears_board_immediately():
     calls = []
     manager = _FakeManager(["s1", "s2"], current="s1")
     _picker(manager, calls)._delete_session("s1")
-    assert calls == ["clear", "reload"], "删除当前会话应立即清板，弹窗不必关闭"
+    assert calls == [("clear", "s1"), "reload"], "删除当前会话应立即清板，弹窗不必关闭"
     assert manager.current_session == ""
 
     calls.clear()
@@ -57,6 +61,16 @@ def test_delete_current_session_clears_board_immediately():
     _picker(manager, calls)._delete_session("s2")
     assert calls == ["reload"], "删除非当前会话不应动聊板"
     assert manager.current_session == "s1"
+
+
+def test_delete_current_session_host_takeover_stops_flow():
+    """宿主接管（返回 True，如关窗弹确认）：弹窗不再删除、不刷新列表。"""
+    calls = []
+    manager = _FakeManager(["s1", "s2"], current="s1")
+    _picker(manager, calls, handled=True)._delete_session("s1")
+    assert calls == [("clear", "s1")]
+    assert manager.current_session == "s1"
+    assert [s.id for s in manager.sessions] == ["s1", "s2"]
 
 
 def test_delete_current_without_callback_is_noop():

@@ -20,7 +20,8 @@ _CONFIRM_TITLE_CELLS = 60  # 删除确认提示行里的标题预览宽度（cel
 
 class SessionPickerScreen(_InlineConfirm, _ListPickerScreen):
     """会话选择弹窗：Enter 切换 / Delete 原地确认删除 / Esc 取消；dismiss 结果
-    (session id 或 None, 列表是否已删空)。删除当前会话经 on_delete_current 立即清空聊板。"""
+    (session id 或 None, 列表是否已删空)。删除当前会话经 on_delete_current 由宿主接管
+    （返回 True 时弹窗不再继续删除：宿主可能关窗弹确认；返回 False 时清板后按原流程删除）。"""
 
     TITLE = "Select a session"
     HINT = "  ↑/↓ browse    Enter/click switch    Delete remove    Esc close"
@@ -35,12 +36,14 @@ class SessionPickerScreen(_InlineConfirm, _ListPickerScreen):
         priority=True,
     )]
 
-    def __init__(self, manager: Any, on_delete_current: Optional[Callable[[], None]] = None) -> None:
+    def __init__(self, manager: Any,
+                 on_delete_current: Optional[Callable[[str], bool]] = None) -> None:
         """初始化会话选择弹窗。
 
         Args:
             manager: 会话管理器。
-            on_delete_current: 删除当前会话时的回调。
+            on_delete_current: 删除当前会话时的接管回调；参数为会话 id，返回 True 表示
+                宿主已接管（弹窗不再继续删除），返回 False 表示由弹窗继续删除。
         """
         super().__init__()
         self._manager = manager
@@ -93,10 +96,12 @@ class SessionPickerScreen(_InlineConfirm, _ListPickerScreen):
         Args:
             session_id: 会话 id。
 
-        删除当前会话时先清空聊板；删空后关闭弹窗并回传 (None, True)。
+        删除当前会话时先交宿主接管（on_delete_current 返回 True 则不再继续：宿主可能关窗弹确认）；
+        否则立即删除；删空后关闭弹窗并回传 (None, True)。
         """
-        if session_id == self._manager.current_session and self._on_delete_current is not None:
-            self._on_delete_current()  # 立即清空聊板（弹窗可继续开着）
+        if (session_id == self._manager.current_session and self._on_delete_current is not None
+                and self._on_delete_current(session_id)):  # 宿主已接管（如关窗弹确认）：停止本流程
+            return
         self._manager.delete_session(session_id)
         if self._manager.load_session_list():
             self._reload()

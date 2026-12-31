@@ -52,8 +52,17 @@ write / edit 的 diff 与结果同卡且排在结果正文之前（diff 超长�
 （20%–40%），收窄到 20% 以下即折叠，折叠态按 `Ctrl+←` 回到上次宽度。
 
 终端任务栏进度（OSC 9;4，Windows Terminal 等支持）：前台回合、runtime 回合（含 auto_loop 的
-cron / 后台结果注入自动回合）、后台任务、子代理任一在跑即动态条；权限确认 / clarify 挂起时
-黄色满格；全部结束才清除（退出时兜底清除）。回合外活动由 1s 轮询重估，写状态去重。
+cron / 后台结果注入自动回合）、后台任务、子代理任一在跑即动态条；权限确认 / Yes/No 确认 /
+clarify 挂起时黄色满格；全部结束才清除（退出时兜底清除）。回合外活动由 1s 轮询重估，写状态去重。
+
+输入栏：回合运行中（前台回合 / 自动回合 / `/compact`）不禁用，占位按状态派生（与任务栏同一
+决策点，1s 轮询兜底）：挂起询问由停靠区接管；回合运行中 `Working… Esc to interrupt`；跨回合有
+运行中后台任务 / 子代理 `Background tasks running… Esc to cancel`；空闲为默认占位。回合运行中
+按 `Enter` 提交普通消息 / `/new` / `/compact` 被拒并 toast 提示先 `Esc` 中断，输入栏文本保留
+（只有被消费的提交才清空）。会话切换（`/new`、`/sessions` 选会话 / 删当前会话、`/fork`）有运行中
+后台工作时先弹停靠区 `Yes` / `No` 确认（默认高亮 No，`Esc` = No），确认后把取消 / 已完成未消费
+的通知写入旧会话存档、清空运行时状态与 Todos 再切换；无挂起询问且无回合时 `Esc` 对运行中的
+后台任务 / 子代理同样先弹确认（见 [ADR-0020](adr/0020-session-switch-runtime-state.md)）。
 
 终端单元格宽度：键帽 emoji（`1️⃣` = 数字 + U+FE0F + U+20E3）在 Windows Terminal 缺组合圈字形时
 按 3 格渲染，比 Textual 的单元格模型多 1 格，会把该行后续单元格（分栏线 / 滑块）整体右推；
@@ -73,13 +82,13 @@ cron / 后台结果注入自动回合）、后台任务、子代理任一在跑�
 | `board.py` | 聊天画板：卡片记录与窗口化挂载（翻页）。工具卡并回 / 流式 Markdown / 清板 |
 | `blocks.py` | 展示值构造：卡片正文 / diff / 折叠头行 / 键帽降级（纯，无 Textual） |
 | `status.py` | 状态行部件（文本 + spinner） |
-| `ask.py` | 待答请求状态机（权限 / clarify 共用，纯） |
+| `ask.py` | 待答请求状态机（权限确认 / Yes/No 确认 / clarify 共用，纯） |
 | `ask_panel.py` | 询问视图 → 部件（幂等 reconcile） |
 | `turn.py` | 前台回合 runner：busy 唯一写者 / 工作线程 / 收尾顺序 |
 | `right_panel.py` | 右栏折叠态 / 宽度 / 手动展开意图 |
 | `footer.py` | 页脚三行（环境快照 + token 来源均注入） |
 | `commands.py` | `/` 指令、会话历史、用户消息分派（无自有状态） |
-| `interactions.py` | 权限 / clarify 的 Textual 事件路由（无自有状态） |
+| `interactions.py` | 权限确认 / Yes/No 确认 / clarify 的 Textual 事件路由（无自有状态） |
 | `render.py` | 端口 Adapter：线程桥接 + `attach()` + 调 App；展示规则在 `blocks` |
 | `widgets.py` | 输入框与补全 |
 | `screens/` | 会话 / 模型 / MCP / 登录等弹窗 |

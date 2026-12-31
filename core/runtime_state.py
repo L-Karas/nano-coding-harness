@@ -53,11 +53,41 @@ class SubagentEntry:
 _EntryT = TypeVar("_EntryT", BackgroundEntry, SubagentEntry)
 
 
+def _deliver_cancel(work_id: str, cancel: Callable[[], None]) -> bool:
+    """投递一次指名取消；loop 已关闭等 RuntimeError 吞为 False（不抛出）。
+
+    Args:
+        work_id: 取消句柄对应的后台任务 / 子代理 id（仅日志用）。
+        cancel: 发起者提供的线程安全取消回调。
+
+    Returns:
+        是否成功投递。
+    """
+    try:
+        cancel()
+    except RuntimeError:
+        _LOGGER.warning(f"[Cancel] {work_id} delivery failed: loop closed", exc_info=True)
+        return False
+    return True
+
+
 @dataclass(frozen=True)
 class CompletedBackground:
     id: str
     tool_call: str
     result: ToolResult
+
+
+@dataclass(frozen=True)
+class WorkDrain:
+    """会话切换清场时取走的全部后台工作（todos / 后台 / 子代理 / 句柄均已清空）。
+
+    running：仍在运行的条目（含子代理的 bg 记录），结果尚未产生，写旧会话时记为 cancelled；
+    completed：已完成但尚未被消费的结果，按各自真实状态写入。
+    """
+
+    running: list[BackgroundEntry]
+    completed: list[CompletedBackground]
 
 
 @dataclass(frozen=True)
@@ -72,7 +102,16 @@ class RuntimeSnapshot:
         Returns:
             存在运行中的后台任务或子代理时为 True。
         """
-        return bool(self.subagents) or any(bg.status == "running" for bg in self.background)
+        return self.running_work_count() > 0
+
+    def running_work_count(self) -> int:
+        """运行中的后台任务与子代理数量（子代理的 bg 记录不重复计数；已完成项与 Todos 不算）。
+
+        Returns:
+            运行中的后台任务数 + 子代理数。
+        """
+        return len(self.subagents) + sum(
+            1 for bg in self.background if bg.status == "running" and not bg.is_subagent)
 
 
 class RuntimeState:
@@ -155,12 +194,7 @@ class RuntimeState:
         if cancel is None:
             _LOGGER.warning(f"[Cancel] {work_id} has no cancel handle")
             return False
-        try:
-            cancel()
-        except RuntimeError:
-            _LOGGER.warning(f"[Cancel] {work_id} delivery failed: loop closed", exc_info=True)
-            return False
-        return True
+        return _deliver_cancel(work_id, cancel)
 
     # ---------- todos ----------
 
@@ -200,17 +234,19 @@ class RuntimeState:
     def complete_background(self, bg_id: str, result: ToolResult) -> None:
         """标记后台任务完成并保存结果。
 
+        已清场（会话切换 drain_work 取走）或未知 id 的迟到完成直接丢弃：不写结果、不记 warning，
+        避免清场后的结果再次被收集并注入新会话。
+
         Args:
             bg_id: 后台任务 id。
             result: 任务结果。
         """
         with self._lock:
             entry = self._background.get(bg_id)
-            if entry is not None:
-                self._background[bg_id] = replace(entry, status="completed")
-            else:
-                _LOGGER.warning(f"[Background] complete for unknown id {bg_id}; "
-                                f"result will never be collected")
+            if entry is None:
+                _LOGGER.debug(f"[Background] completion dropped for unknown id {bg_id}")
+                return
+            self._background[bg_id] = replace(entry, status="completed")
             self._background_results[bg_id] = result
             self._cancels.pop(bg_id, None)
 
@@ -226,8 +262,32 @@ class RuntimeState:
             for bg_id in done_ids:
                 entry = self._background.pop(bg_id)
                 done.append(CompletedBackground(id=bg_id, tool_call=entry.tool_call,
-                                                result=self._background_results.pop(bg_id, None)))
+                                                result=self._background_results.pop(bg_id)))
             return done
+
+    def drain_work(self) -> WorkDrain:
+        """会话切换清场：取走并清空全部运行时状态（todos / 后台 / 结果 / 子代理 / 取消句柄）。
+
+        锁内取走数据与取消句柄并清空状态，锁外逐个投递取消（投递失败只记 warning，不影响清场）。
+        清场后迟到的完成回调由 complete_background 丢弃，不会写回结果或被再次收集。
+
+        Returns:
+            WorkDrain：运行中条目（写旧会话时记 cancelled）与已完成未消费的结果。
+        """
+        with self._lock:
+            running = [entry for entry in self._background.values() if entry.status == "running"]
+            completed = [CompletedBackground(id=bg_id, tool_call=entry.tool_call,
+                                             result=self._background_results[bg_id])
+                         for bg_id, entry in self._background.items() if entry.status == "completed"]
+            cancels = list(self._cancels.items())
+            self._todos = []
+            self._background = {}
+            self._background_results = {}
+            self._subagents = {}
+            self._cancels = {}
+        for work_id, cancel in cancels:
+            _deliver_cancel(work_id, cancel)
+        return WorkDrain(running=running, completed=completed)
 
     # ---------- subagents ----------
 

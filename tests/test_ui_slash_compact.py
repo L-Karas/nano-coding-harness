@@ -91,4 +91,5 @@ def test_compact_command_guards(monkeypatch):
     mark_busy(app, True)
     app._run_compact = lambda: events.append(("ran",))
     app.on_input_submitted(SimpleNamespace(value="/compact"))
-    assert events == [("notice", "⏳ Busy", "Previous turn is still running, please wait…", "information")], events
+    assert events == [("notice", "⏳ Busy",
+                       "Agent is still running — press Esc to interrupt, then send", "information")], events

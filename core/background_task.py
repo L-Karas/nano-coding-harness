@@ -16,7 +16,7 @@ from openai.types.chat import ChatCompletionMessageToolCallUnion
 
 from core.context.truncate import truncate_tool_output
 from core.runtime_context import ToolContext
-from core.runtime_state import RUNTIME_STATE
+from core.runtime_state import RUNTIME_STATE, WorkDrain
 from core.shared.logger import get_logger, preview
 from core.template import (BACKGROUND_CANCELLED_PROMPT, BACKGROUND_MESSAGE_TEMPLATE,
                            USER_INTERRUPT_PROMPT)
@@ -195,6 +195,35 @@ def start_background_task(
     return bg_id
 
 
+def _notification_text(item_id: str, tool_call: str, result: ToolResult) -> str:
+    """把一条后台结果格式化为通知文本（status 由结果类型推出，正文截断）。
+
+    Args:
+        item_id: 后台任务 id。
+        tool_call: 发起该任务的工具调用描述。
+        result: 任务结果。
+
+    Returns:
+        `<background-task-notification>` 通知文本。
+    """
+    if result.is_error:
+        status = "error"
+    elif result.is_cancelled:
+        status = "cancelled"
+    else:
+        status = "completed"
+    content, _ = truncate_tool_output(result.content)
+    if status in ("error", "cancelled"):
+        _LOGGER.warning(f"[Background] {item_id} notification status={status} "
+                        f"preview={preview(content)}")
+    return BACKGROUND_MESSAGE_TEMPLATE.format(
+        task_id=item_id,
+        status=status,
+        tool=tool_call,
+        result=content,
+    )
+
+
 def collect_background_results() -> list[str]:
     """取出已完成的后台任务并格式化为通知消息。
 
@@ -204,30 +233,27 @@ def collect_background_results() -> list[str]:
     done = RUNTIME_STATE.pop_completed_backgrounds()
     if done:
         _LOGGER.debug(f"[Background] collected {[item.id for item in done]}")
+    return [_notification_text(item.id, item.tool_call, item.result) for item in done]
 
-    notifications = []
-    for item in done:
-        result = item.result
-        if result is None:
-            status = "completed"
-        elif result.is_error:
-            status = "error"
-        elif result.is_cancelled:
-            status = "cancelled"
-        else:
-            status = "completed"
-        content = result.content if result is not None else ""
-        content, _ = truncate_tool_output(content)
-        if status in ("error", "cancelled"):
-            _LOGGER.warning(f"[Background] {item.id} injected with status={status} "
-                            f"preview={preview(content)}")
-        notifications.append(
-            BACKGROUND_MESSAGE_TEMPLATE.format(
-                task_id=item.id,
-                status=status,
-                tool=item.tool_call,
-                result=content,
-            )
-        )
 
-    return notifications
+def drain_notifications(drain: WorkDrain) -> list[str]:
+    """会话切换清场取走的后台工作 → 写入旧会话的通知文本列表。
+
+    已完成未消费的结果按各自真实状态；仍在运行、尚未产生结果的条目记为 cancelled
+    （正文为 BACKGROUND_CANCELLED_PROMPT）。
+
+    Args:
+        drain: RuntimeState.drain_work() 取走的运行时工作。
+
+    Returns:
+        通知文本列表（写入旧会话的注入消息正文）。
+    """
+    if drain.running or drain.completed:
+        _LOGGER.info(f"[Background] drained for session switch: running={len(drain.running)} "
+                     f"completed={len(drain.completed)}")
+    notes = [_notification_text(item.id, item.tool_call, item.result) for item in drain.completed]
+    notes.extend(
+        _notification_text(entry.id, entry.tool_call,
+                           ToolResult.cancelled(BACKGROUND_CANCELLED_PROMPT))
+        for entry in drain.running)
+    return notes

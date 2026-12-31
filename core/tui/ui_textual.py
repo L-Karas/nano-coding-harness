@@ -36,7 +36,8 @@ from core.tui.interactions import _DockInteractions
 from core.tui.panels import _ChatBoard, _ChatDock, _Welcome
 from core.tui.parts import Parts
 from core.tui.right_panel import RightPanel
-from core.tui.theme import DEFAULT_SUBTITLE, DEFAULT_TITLE, SECONDARY_TEXT, TERMINAL_TITLE
+from core.tui.theme import (BACKGROUND_PLACEHOLDER, BUSY_PLACEHOLDER, DEFAULT_SUBTITLE,
+                            DEFAULT_TITLE, PLACEHOLDER, SECONDARY_TEXT, TERMINAL_TITLE)
 from core.tui.turn import Turn
 from core.tui.widgets import _CommandInput
 
@@ -155,10 +156,11 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
             prompt=lambda: self._prompt(),
             status=lambda *a, **k: self._set_status_text(*a, **k),
             progress=self._progress_sync,
-            cancel_asks=self.ask_panel.cancel,
+            cancel_asks=self._cancel_asks,
             notify=self._notify,
             call_on_app_thread=lambda fn: self.call_from_thread(fn),
         )
+        self._confirm_action: Optional[Callable[[], None]] = None  # 挂起 Yes/No 确认的 Yes 动作
         self.right_panel = RightPanel(  # 折叠态 / 宽度 / 手动展开意图的唯一真值
             self.parts,
             on_layout_changed=lambda: self.call_after_refresh(self._refresh_footer),
@@ -246,15 +248,45 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
         return self._runtime_state.snapshot().has_running_background()
 
     def _progress_sync(self) -> None:
-        """任务栏进度唯一决策点（等待作答 > 运行中 > 清除）：前台回合 Turn.busy、runtime 回合、
-        后台任务、子代理任一在跑即动态条；权限 / clarify 挂起时黄色。每次实时重算并以写去重，
-        可被 1s 兜底 tick 反复调用。"""
+        """任务栏进度与输入栏占位/启用态的唯一决策点（等待作答 > 运行中 > 后台运行 > 空闲）。
+
+        任务栏：前台回合 Turn.busy、runtime 回合、后台任务、子代理任一在跑即动态条；
+        权限 / clarify / 确认挂起时黄色。输入栏：回合运行中不禁用但占位提示 Esc 中断，
+        跨回合有后台工作时占位提示 Esc 取消；挂起询问期间由 AskPanel 管理，不覆盖。
+        每次实时重算并以写去重，可被 1s 兜底 tick 反复调用。
+        """
         if self.asks.view() is not None:
             self._progress_waiting()
-        elif self.turn.busy or self._agent_running() or self._background_active():
+        elif self._turn_active() or self._background_active():
             self._progress_working()
         else:
             self._progress_clear()
+        self._sync_prompt()
+
+    def _sync_prompt(self) -> None:
+        """按统一派生重算输入栏占位与启用态（未挂载或挂起询问时不动作）。"""
+        if self.asks.view() is not None or not self.is_running:
+            return
+        prompt = self._prompt()
+        if prompt.disabled:
+            prompt.disabled = False
+        if self._turn_active():
+            placeholder = BUSY_PLACEHOLDER
+        elif self._background_active():
+            placeholder = BACKGROUND_PLACEHOLDER
+        else:
+            placeholder = PLACEHOLDER
+        if prompt.placeholder != placeholder:
+            prompt.placeholder = placeholder
+
+    def _cancel_asks(self) -> bool:
+        """取消挂起询问（回合收尾兜底）；挂起 Yes/No 确认的 Yes 动作一并丢弃。
+
+        Returns:
+            确实关闭了挂起询问为 True。
+        """
+        self._confirm_action = None
+        return self.ask_panel.cancel()
 
     def on_resize(self, event: events.Resize) -> None:
         """终端宽度变化时重算页脚对齐。
@@ -408,16 +440,18 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
 
         Args:
             event: 提交事件。
+
+        只有被消费的提交才清空输入栏；回合运行中发送被拒时保留文本（Esc 中断后可直接重发）。
         """
         view = self.asks.view()
         if view is not None and view.other_mode:  # clarify 的 Other 输入：不当作新回合
             self._after_ask(self.ask_panel.submit_other(event.value))  # 空提交退回选项列表
             return
         query = event.value.strip()
-        self._prompt().text = ""
         if not query:
             return
-        self._dispatch_query(query)
+        if self._dispatch_query(query):
+            self._prompt().text = ""
 
 
 def _default_agent_turn() -> tuple[Callable[[str], None], Callable[[], None], Any]:

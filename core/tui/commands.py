@@ -1,20 +1,24 @@
 """弹窗指令 / 会话历史 / 用户回合 / 压缩——ChatApp 的指令流 mixin。
 
 / 指令的打开方法表（_OPENERS）与分派（_dispatch_query）都在本模块；ui_textual.on_input_submitted
-只做输入清理后转调。
+只做输入清理后转调。会话切换路径（/new、/sessions 选会话 / 删当前会话、/fork）统一经
+_request_session_switch：有运行中后台工作先 Yes/No 确认，确认后把取消 / 已完成未消费的后台
+通知写进旧会话存档、清空运行时状态（含 todos），再执行切换动作。
 """
 
 from __future__ import annotations
 
 import importlib
+from collections.abc import Callable
 from typing import Any, Optional
 
+from core.background_task import drain_notifications
 from core.context.message import content_text
 from core.extension import list_extensions as _list_extensions
 from core.runtime_context import AgentInterrupted
 from core.shared.logger import get_logger, preview
 from core.skill import skills as _skills
-from core.template import SKILL_INVOCATION_TEMPLATE
+from core.template import INJECTION_MESSAGES_TEMPLATE, SKILL_INVOCATION_TEMPLATE
 from core.tui.render import (
     render_session_history,
     render_sessions,
@@ -42,8 +46,8 @@ _EXPORT_ERROR_TITLE = "⚠️ Export"
 class _CommandFlow:
     """ChatApp 的 / 指令、会话历史与用户消息分派 mixin（无自有状态）。
 
-    宿主契约（ChatApp 提供）：_handle、_manager、_runtime、turn（Turn：回合 runner）、
-    board（Board）、_notify()、_refresh_footer()。
+    宿主契约（ChatApp 提供）：_handle、_manager、_runtime、_runtime_state、turn（Turn：回合 runner）、
+    board（Board）、_open_confirm() / _turn_active()（_DockInteractions）、_notify()、_refresh_footer()。
     """
 
     _OPENERS = {  # / 指令 → 打开方法名（方法见下）
@@ -86,8 +90,42 @@ class _CommandFlow:
         if not self._manager.load_session_list():
             render_sessions()  # 空列表提示卡片
             return
-        self.push_screen(SessionPickerScreen(self._manager, on_delete_current=self.board.clear),
+        self.push_screen(SessionPickerScreen(self._manager, on_delete_current=self._on_delete_current),
                          callback=self._on_session_picked)
+
+    def _on_delete_current(self, session_id: str) -> bool:
+        """SessionPickerScreen 删除当前会话的接管回调。
+
+        Args:
+            session_id: 被删除的当前会话 id。
+
+        Returns:
+            True 表示 App 已接管（弹窗不再继续删除）；False 表示让弹窗按原流程继续删除。
+
+        无运行中后台工作时立即清场（旧会话写注入通知、清 todo）并清板，弹窗继续 delete_session；
+        有运行中后台工作时关闭弹窗，回到主屏用 Yes/No 确认后再清场、删除并清板。
+        """
+        count = self._runtime_state.snapshot().running_work_count()
+        if not count:
+            self._flush_runtime_work()
+            self.board.clear()
+            return False
+        self.screen.dismiss((None, False))  # 关掉 /sessions 弹窗，主屏弹确认
+        self._open_confirm(
+            f"Cancel {count} running background task(s) and delete this session?",
+            lambda: self._delete_current_session(session_id))
+        return True
+
+    def _delete_current_session(self, session_id: str) -> None:
+        """清场后删除当前会话并清板（删除当前会话确认后的动作）。
+
+        Args:
+            session_id: 被删除的当前会话 id。
+        """
+        self._flush_runtime_work()
+        if self._manager is not None:
+            self._manager.delete_session(session_id)
+        self.board.clear()
 
     def _open_fork(self) -> None:
         """/fork：列出非合成用户消息，选中后从该消息前分叉新会话，原文填回输入栏。"""
@@ -111,9 +149,23 @@ class _CommandFlow:
             message_id: 选中的用户消息 id；None 表示 Esc 取消。
             messages: 可选用户消息列表。
 
-        分叉并重放新会话历史（不含选中消息），原文填入输入条；分叉失败只提示。
+        有运行中后台工作时先 Yes/No 确认，确认后清场再分叉并重放新会话历史（不含选中消息），
+        原文填入输入条；分叉失败只提示。
         """
         if not message_id or self._manager is None:
+            return
+        self._request_session_switch(
+            lambda: self._fork_from_message(message_id, messages),
+            "Cancel {n} running background task(s) and fork a new session?")
+
+    def _fork_from_message(self, message_id: str, messages: list[Any]) -> None:
+        """分叉新会话并重放历史、原文填回输入条（确认后的切换动作）。
+
+        Args:
+            message_id: 选中的用户消息 id。
+            messages: 可选用户消息列表。
+        """
+        if self._manager is None:
             return
         forked = self._manager.fork_session(message_id)
         if forked is None:
@@ -283,52 +335,119 @@ class _CommandFlow:
 
         Args:
             result: (会话 id, 列表是否原本为空)；id 为空时不切换。
+
+        选中的就是当前会话时无切换；否则经会话切换统一流程（确认 / 清场）后重放历史。
         """
         session_id, was_empty = result
         if not session_id:
             if was_empty:
                 render_sessions()
             return
-        self._reload_history(session_id)
+        if self._manager is not None and session_id == self._manager.current_session:
+            return
+        self._request_session_switch(
+            lambda: self._reload_history(session_id),
+            "Cancel {n} running background task(s) and switch session?")
+
+    # ---------- 会话切换统一流程 ----------
+
+    def _request_session_switch(self, action: Callable[[], None], question: str) -> None:
+        """会话切换 / 新建前的统一流程：有运行中后台工作时先 Yes/No 确认，确认后清场并执行切换。
+
+        Args:
+            action: 真正的切换动作（reset + 清板 / 载入历史 / 删除当前会话 / 分叉）。
+            question: 确认问句模板；`{n}` 替换为运行中的后台任务与子代理数量。
+
+        无运行中后台工作时直接清场并切换（不确认）。
+        """
+        count = self._runtime_state.snapshot().running_work_count()
+        if not count:
+            self._commit_session_switch(action)
+            return
+        self._open_confirm(question.format(n=count),
+                           lambda: self._commit_session_switch(action))
+
+    def _commit_session_switch(self, action: Callable[[], None]) -> None:
+        """执行切换：先清场（旧会话写注入通知、清空运行时状态与 todos），再执行 action。
+
+        Args:
+            action: 切换动作。
+        """
+        self._flush_runtime_work()
+        action()
+
+    def _flush_runtime_work(self) -> None:
+        """清场：把取走的后台工作通知写入旧会话存档，并清空运行时状态（含 todos）。
+
+        旧会话（current_session）没有消息 / 未落盘时跳过写入。
+        """
+        drain = self._runtime_state.drain_work()
+        notes = drain_notifications(drain)
+        manager = self._manager
+        if not notes or manager is None or not manager.load_messages():
+            return
+        manager.add_message({
+            "role": "user",
+            "content": INJECTION_MESSAGES_TEMPLATE.format(content="\n".join(notes)),
+        })
+
+    def _new_session(self) -> None:
+        """新建会话（延迟建会话：只清 current 指针，下条消息到达时自动创建）。"""
+        if self._manager is not None:
+            self._manager.reset()
+        self.board.clear()
 
     # ---------- 用户回合 ----------
 
-    def _dispatch_query(self, query: str) -> None:
+    def _dispatch_query(self, query: str) -> bool:
         """分派 / 指令与普通消息。
 
         Args:
             query: 输入文本。
 
+        Returns:
+            文本已被消费（输入栏应清空）为 True；因回合运行中发送被拒时为 False（保留输入栏文本）。
+
         顺序：exit → opener → 忙时拒绝 → compact → new → 发送。
-        入口忙门禁是 UX 策略（不进入任何命令分支）；Turn.start 的状态门禁仍在（直接调用时兜底）。
+        入口忙门禁（turn.busy or _agent_running()）是 UX 策略（不进入任何命令分支）；
+        Turn.start 的状态门禁仍在（直接调用时兜底）。
         """
         cmd = query.lower()
         if cmd in ("/exit", "/quit"):
             self.exit()
         elif opener := self._OPENERS.get(cmd):
             getattr(self, opener)()
-        elif self.turn.busy:
+        elif self._turn_active():
             # 回合进行中拒绝 /compact /new 与普通消息：/new 清空会话指针后，本轮后续 add_message
             # 会把回话写进新建会话（见 session.py：current_session 为空时自动 new_session）
-            self._reject_busy()
+            self._reject_send_busy()
+            return False
         elif cmd == "/compact":
             self._run_compact()
         elif cmd == "/new":
-            if self._manager is not None:
-                self._manager.reset()  # 延迟建会话：下条消息到达时自动创建
-            self.board.clear()
+            self._request_session_switch(
+                self._new_session,
+                "Cancel {n} running background task(s) and start a new session?")
         else:
-            self._send_user_query(query)
+            return self._send_user_query(query)
+        return True
 
     def _reject_busy(self) -> None:
         """提示上一回合仍在运行并拒绝当前操作。"""
         self._notify("Previous turn is still running, please wait…", title="⏳ Busy")
 
-    def _send_user_query(self, query: str) -> None:
+    def _reject_send_busy(self) -> None:
+        """回合运行中按 Enter 发送被拒：提示先 Esc 中断（输入栏文本保留）。"""
+        self._notify("Agent is still running — press Esc to interrupt, then send", title="⏳ Busy")
+
+    def _send_user_query(self, query: str) -> bool:
         """把一条文本作为用户消息发出。
 
         Args:
             query: 用户消息文本。
+
+        Returns:
+            回合已启动为 True；已有回合在跑被拒为 False。
 
         输入条回车与 /skills 选中技能共用。
         """
@@ -336,9 +455,10 @@ class _CommandFlow:
                                status_text="Working…", thread_name="agent-turn",
                                error_title="⚠️ Agent Error"):
             self._reject_busy()
-            return
+            return False
         self.board.anchor()  # 新回合开始：跳回最新窗口（若曾向上翻页）并重新钉底
         render_user_input(query)
+        return True
 
     def _turn_worker(self, query: str) -> None:
         """回合线程主体：保存用户消息后交给 agent 处理。

@@ -24,6 +24,9 @@ async def run(app, pilot) -> None:
         def reset(self):
             self.current_session = ""
 
+        def load_messages(self):
+            return []  # 未落盘的假会话：清场跳过旧会话写入
+
     fake = _FakeMgr()
     app._manager = fake
     prompt.text = "/new"
@@ -32,15 +35,17 @@ async def run(app, pilot) -> None:
     assert fake.created == 0 and fake.current_session == "", \
         "/new 应立即创建会话（延迟到首条消息，由 add_message 建）"
     assert not app.turn.busy
-    app.turn._busy = True  # 模拟回合进行中：/new 应提示并保持会话指针不动
+    app.turn._busy = True  # 模拟回合进行中：/new 应提示并保持会话指针不动，输入文本保留
     prompt.text = "/new"
     await pilot.press("enter")
     await settle(pilot)
     assert fake.created == 0 and fake.current_session == "", \
         "忙碌中 /new 不应清空会话指针"
     toasts = [n.message for n in app._notifications]
-    assert any("Previous turn is still running" in message for message in toasts), "忙碌中 /new 应提示"
+    assert any("press Esc to interrupt" in message for message in toasts), "忙碌中 /new 应提示先 Esc 中断"
+    assert prompt.text == "/new", "被拒的提交应保留输入栏文本"
     app.turn._busy = False
+    prompt.text = ""
     app._manager = None
     app.board.clear()
     print("[smoke] /new defers session creation until first message OK")

@@ -3,6 +3,7 @@
 状态与作答协议在 core.tui.ask；本模块只做「部件 = 视图的派生」这一件事。`sync` 可任意频繁
 调用：只在「无询问 ↔ 有询问」「选项列表 ↔ Other 输入」这两处跳变时做一次性动作
 （设高亮、清输入、改焦点），其余时间保留用户的高亮与输入。
+权限确认与 Yes/No 确认共用停靠区的 #perm-list（Yes / No 两行，默认高亮 No）。
 """
 
 from __future__ import annotations
@@ -13,14 +14,13 @@ from textual.widgets.option_list import Option
 
 from core.tui.ask import AskKind, AskState, AskView
 from core.tui.parts import Parts
-from core.tui.theme import PLACEHOLDER
 
 OTHER_LABEL = "Other (type your own answer)"
 OTHER_PROMPT = "Type your own answer…"  # Other 模式输入条占位
 
 
 class AskPanel:
-    """权限确认 / clarify 的部件层：状态从 AskState 读，动作写回后 sync。"""
+    """权限确认 / Yes/No 确认 / clarify 的部件层：状态从 AskState 读，动作写回后 sync。"""
 
     def __init__(self, parts: Parts, asks: AskState) -> None:
         """初始化停靠区 Adapter。
@@ -48,22 +48,26 @@ class AskPanel:
             self._hide()
             return
         self._parts.prompt.disabled = not view.other_mode
-        if view.request.kind is AskKind.PERMISSION:
-            self._show_permission()
+        if view.request.kind in (AskKind.PERMISSION, AskKind.CONFIRM):
+            self._show_yes_no(view.request.kind)
         else:
             self._show_clarify(view)
         self._parts.status.set_text(self._hint(view), spin=not view.other_mode)
 
-    def _show_permission(self) -> None:
-        """显示权限确认列表（只在从其它状态进入时做一次性动作）。"""
-        if self._shown_kind is AskKind.PERMISSION:
+    def _show_yes_no(self, kind: AskKind) -> None:
+        """显示 Yes/No 列表（权限确认 / 确认共用 #perm-list），只在从其它状态进入时做一次性动作。
+
+        Args:
+            kind: 当前询问类型（PERMISSION / CONFIRM）。
+        """
+        if self._shown_kind is kind:
             return
         self._parts.clarify.styles.display = "none"
         perm = self._parts.perm
         perm.styles.display = "block"
         perm.highlighted = 1  # 默认 No（同旧版 [y/N]）
         perm.focus()
-        self._shown_kind = AskKind.PERMISSION
+        self._shown_kind = kind
         self._other = False
 
     def _show_clarify(self, view: AskView) -> None:
@@ -104,11 +108,9 @@ class AskPanel:
         self._other = False
 
     def _reset_prompt(self) -> None:
-        """输入条回到默认占位禁用态（回合收尾的 Turn.finish 再启用）。"""
-        prompt = self._parts.prompt
-        prompt.text = ""
-        prompt.placeholder = PLACEHOLDER
-        prompt.disabled = True
+        """清空输入条（询问收起 / 退出 Other 输入模式）；占位与启用态由宿主的状态派生或下一次
+        sync 重新设定。"""
+        self._parts.prompt.text = ""
 
     def _rows(self, view: AskView) -> list[Option]:
         """构造 clarify 选项行。
@@ -153,6 +155,8 @@ class AskPanel:
         """
         if view.request.kind is AskKind.PERMISSION:
             return "Confirm permission: ↑/↓ Yes/No, Enter confirm, Esc reject."
+        if view.request.kind is AskKind.CONFIRM:
+            return f"{view.request.question}  ↑/↓ Yes/No · Enter confirm · Esc cancel"
         if view.other_mode:
             return "Clarify: type your answer, Enter confirm, Esc cancel."
         if view.request.multi:
@@ -270,13 +274,13 @@ class AskPanel:
             widget: 原焦点目标。
 
         Returns:
-            改道后的目标；目标已禁用时保持原目标。权限挂起 → 权限列表；
+            改道后的目标；目标已禁用时保持原目标。权限确认 / Yes/No 确认挂起 → Yes/No 列表；
             clarify 挂起（非 Other）→ clarify 列表；否则 → 输入条。
         """
         view = self._asks.view()
         if view is None:
             target = self._parts.prompt
-        elif view.request.kind is AskKind.PERMISSION:
+        elif view.request.kind in (AskKind.PERMISSION, AskKind.CONFIRM):
             target = self._parts.perm
         elif view.other_mode:
             target = self._parts.prompt

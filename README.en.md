@@ -177,7 +177,7 @@ see [`docs/tui.md`](docs/tui.md).
 | `Ctrl+E` in the `/skills` window | Enable/disable the selected skill; while disabled it is dropped from the system prompt and not loaded by `load_skill`, so Enter / Tab / click only show a "disabled" notice; press `Ctrl+E` again to restore it |
 | `Ctrl+E` in the `/mcp` window | Enable/disable the selected server; disabling disconnects it and removes its tools while keeping the config; toggling again reconnects |
 | `@` | Typing `@` at line start or after a space shows project file candidates; `Enter` / `Tab` / click fills the picked path into the input without sending |
-| `Esc` | Dismiss candidates; deny the pending permission request; otherwise interrupt the current turn |
+| `Esc` | Dismiss candidates; answer / cancel a pending prompt (deny permission, answer No to a Yes/No confirm, cancel clarify); otherwise interrupt the current turn; with no turn running, ask before cancelling running background tasks / subagents |
 | `Ctrl+C` | Does not exit (copies text when there is a selection); use `/exit` or `Ctrl+Q` to exit |
 | `Ctrl+←` / `Ctrl+→` | Widen/narrow the Information panel (20%–40%); when collapsed, `Ctrl+←` expands it, and `Ctrl+→` at the narrowest width collapses it |
 | Mouse | In most dialog lists, clicking a row is the same as `Enter` (in the unregister dialog a click only selects); chat cards and Information panel sections/entries are clickable; a `■` at the end of a running Background Tasks / Subagents row stops that specific item (handles remain valid across turns, see [ADR-0009](docs/adr/0009-background-cancel.md)); in `/settings`, clicking a dropdown option persists the change immediately, and clicking an input enters edit mode |

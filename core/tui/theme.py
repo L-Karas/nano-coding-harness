@@ -11,6 +11,7 @@ COMPACT_HINT = "#7dd3fc"  # 页脚压缩阈值提示色（青蓝，区别于次�
 HOOK_TEXT = "#7dd3fc"  # /extensions 的 hook 行色（同青蓝，区别于描述次级灰）
 PLACEHOLDER = "Type a message… Enter to send · Ctrl+J for newline"
 BUSY_PLACEHOLDER = "Working… Esc to interrupt"  # 回合进行中：占位提示 Esc 可中断
+BACKGROUND_PLACEHOLDER = "Background tasks running… Esc to cancel"  # 跨回合后台工作运行中：占位提示 Esc 可取消
 
 # 状态字形 / 配色：/extensions 启用/禁用、/mcp connected/failed 共用
 ACTIVE_GLYPH = "●"

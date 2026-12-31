@@ -1,4 +1,4 @@
-"""待答请求状态机（纯）：权限确认与 clarify 共用一套「至多一个挂起请求」。
+"""待答请求状态机（纯）：权限确认、Yes/No 确认与 clarify 共用一套「至多一个挂起请求」。
 
 只管状态与作答协议：Future 何时落地、多选如何累积、Other 文本如何归约、取消时各 kind
 的默认答案。部件渲染与操作提示在 core.tui.ask_panel；测试不需要 Textual。
@@ -10,7 +10,7 @@ from concurrent.futures import Future
 from dataclasses import dataclass
 from enum import StrEnum
 
-PERMISSION_DENIED = "no"  # 取消权限确认时的默认答案（同旧版 [y/N]）
+ASK_NO = "no"  # Yes/No 询问（权限确认 / 确认）的否定答案：拒绝权限、确认选 No、取消时落地
 CLARIFY_CANCELLED = "[User cancelled]"  # 取消澄清时的默认答案
 CLARIFY_NO_SELECTION = "[User made no selection]"
 
@@ -19,6 +19,7 @@ class AskKind(StrEnum):
     """询问类型。"""
 
     PERMISSION = "permission"
+    CONFIRM = "confirm"
     CLARIFY = "clarify"
 
 
@@ -28,13 +29,15 @@ class AskRequest:
 
     Attributes:
         kind: 询问类型。
-        options: clarify 候选答案；权限不用。
+        options: clarify 候选答案；权限 / 确认不用。
         multi: clarify 是否多选。
+        question: confirm 的状态行问句；权限 / clarify 不用。
     """
 
     kind: AskKind
     options: tuple[str, ...] = ()
     multi: bool = False
+    question: str = ""
 
 
 @dataclass(frozen=True)
@@ -132,7 +135,7 @@ class AskState:
         """按当前模式作答并落地 Future。
 
         Args:
-            value: 权限为 "yes" / "no"；单选为选中项文本；Other 模式为输入文本；多选忽略。
+            value: 权限 / 确认为 "yes" / "no"；单选为选中项文本；Other 模式为输入文本；多选忽略。
 
         Returns:
             确实关闭了询问为 True。
@@ -142,7 +145,7 @@ class AskState:
         request = self._request
         if request is None:
             return False
-        if request.kind is AskKind.PERMISSION:
+        if request.kind in (AskKind.PERMISSION, AskKind.CONFIRM):
             if value not in ("yes", "no"):
                 return False
             return self._resolve(value)
@@ -161,7 +164,8 @@ class AskState:
         request = self._request
         if request is None:
             return False
-        return self._resolve(PERMISSION_DENIED if request.kind is AskKind.PERMISSION
+        return self._resolve(ASK_NO
+                             if request.kind in (AskKind.PERMISSION, AskKind.CONFIRM)
                              else CLARIFY_CANCELLED)
 
     def _compose(self, request: AskRequest, other: str) -> str:

@@ -188,3 +188,73 @@ def test_cancel_work_reports_undeliverable_handle():
 
     state.attach_cancel(bg_id, boom)
     assert state.cancel_work(bg_id) is False
+
+
+def test_running_work_count_counts_live_bg_and_subagents_only():
+    """确认门禁的计数口径：运行中的后台任务 + 子代理；子代理的 bg 记录不重复计数，已完成与 Todos 不算。"""
+    state = RuntimeState()
+    state.set_todos([TodoEntry("t", "in_progress")])
+    assert state.snapshot().running_work_count() == 0
+
+    bg_id = state.allocate_background_id()
+    state.register_background(bg_id, "terminal(pytest)")
+    assert state.snapshot().running_work_count() == 1
+
+    sa_id = state.allocate_subagent_id()
+    state.register_subagent(sa_id, "explore")
+    state.register_background(state.allocate_background_id(), "spawn_subagent(description=explore)",
+                              is_subagent=True)
+    assert state.snapshot().running_work_count() == 2, "子代理的 bg 记录不重复计数"
+
+    state.complete_background(bg_id, ToolResult(content="done"))
+    assert state.snapshot().running_work_count() == 1
+
+
+def test_drain_work_returns_running_and_completed_and_clears_everything():
+    state = RuntimeState()
+    state.set_todos([TodoEntry("t", "in_progress")])
+    done_id = state.allocate_background_id()
+    state.register_background(done_id, "terminal(pytest)")
+    state.complete_background(done_id, ToolResult(content="done"))
+    live_id = state.allocate_background_id()
+    state.register_background(live_id, "terminal(build)")
+    calls: list[str] = []
+    state.attach_cancel(live_id, lambda: calls.append(live_id))
+    sa_id = state.allocate_subagent_id()
+    state.register_subagent(sa_id, "explore")
+    state.attach_cancel(sa_id, lambda: calls.append(sa_id))
+
+    drain = state.drain_work()
+    assert [c.id for c in drain.completed] == [done_id]
+    assert drain.completed[0].result == ToolResult(content="done")
+    assert [e.id for e in drain.running] == [live_id]
+    assert calls == [live_id, sa_id], "清场时逐个投递取消"
+
+    snap = state.snapshot()
+    assert snap.todos == [] and snap.background == [] and snap.subagents == []
+    assert state.cancel_work(sa_id) is False, "取消句柄表一并清空"
+
+    state.complete_background(live_id, ToolResult(content="late"))
+    assert state.pop_completed_backgrounds() == [], "清场后的迟到完成回调被丢弃"
+
+
+def test_drain_work_survives_undeliverable_handle():
+    state = RuntimeState()
+    bg_id = state.allocate_background_id()
+    state.register_background(bg_id, "terminal(pytest)")
+
+    def boom() -> None:
+        raise RuntimeError("event loop is closed")
+
+    state.attach_cancel(bg_id, boom)
+    drain = state.drain_work()
+    assert [e.id for e in drain.running] == [bg_id]
+    assert state.snapshot().background == []
+
+
+def test_complete_background_unknown_id_is_dropped():
+    """未知 id 的完成回调不再写结果：避免清场后残留结果被收集。"""
+    state = RuntimeState()
+    state.complete_background("bg-9999", ToolResult(content="ghost"))
+    assert state.snapshot().background == []
+    assert state.pop_completed_backgrounds() == []

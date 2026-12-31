@@ -29,8 +29,6 @@ async def run(app, pilot) -> None:
         assert str(_section.border_title).startswith("▼" if _present else "▶"), _section.border_title
     assert not list(app.query("#skills-head")) and not list(app.query("#skills-section")), \
         "Skills 不应再显示在右栏（已迁往 /skills 弹窗）"
-    assert todos_section.region.y < bg_section.region.y < sub_section.region.y, \
-        "分区顺序应为 todos / bg / subagents"
     RUNTIME_STATE.set_todos([TodoEntry("add right-panel smoke checks", "in_progress"),
                              TodoEntry("hook up the real agent", "completed")])
     RUNTIME_STATE.register_background(
@@ -41,6 +39,8 @@ async def run(app, pilot) -> None:
     for _section in (todos_section, bg_section, sub_section):
         assert not _section.has_class("-collapsed"), f"有内容的分区应展开: {_section.id}"
         assert str(_section.border_title).startswith("▼"), _section.border_title
+    assert todos_section.region.y < bg_section.region.y < sub_section.region.y, \
+        "分区顺序应为 todos / bg / subagents"
 
     def _row_text(row) -> str:
         """单条目行文本：.info-row 是容器，正文在 .-info-text；空态占位行自身即文本。"""

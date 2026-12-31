@@ -52,6 +52,35 @@ def test_ask_closed_mid_turn_restores_busy_placeholder():
     asyncio.run(main())
 
 
+def test_confirm_prompts_yes_no_list_default_no_and_question_on_status():
+    """Yes/No 确认：复用 #perm-list，默认高亮 No，状态行显示问句，Enter 确认后执行 Yes 动作。"""
+    async def main() -> None:
+        async with chat_app(size=(100, 32)) as (app, pilot):
+            ran: list[str] = []
+            app._open_confirm("Cancel 1 running background task(s)?", lambda: ran.append("yes"))
+            await pilot.pause()
+            assert app.parts.perm.styles.display == "block"
+            assert app.parts.perm.highlighted == 1, "默认高亮 No"
+            assert _prompt(app).disabled, "确认挂起时输入条禁用"
+            assert "Cancel 1 running background task(s)?" in _status(app)._text
+
+            app._answer("no")
+            await pilot.pause()
+            assert ran == [] and app.asks.view() is None, "No 不执行动作"
+            assert app.parts.perm.styles.display == "none"
+            assert not _prompt(app).disabled, "确认收起后恢复输入条"
+
+            app._open_confirm("Cancel 2 running background task(s)?", lambda: ran.append("yes2"))
+            await pilot.pause()
+            await pilot.press("up")  # 高亮 Yes
+            await pilot.press("enter")
+            await pilot.pause()
+            assert ran == ["yes2"], "Enter 确认 Yes 应执行动作"
+            assert app.asks.view() is None and app.parts.perm.styles.display == "none"
+
+    asyncio.run(main())
+
+
 def test_second_ask_is_fail_closed_instead_of_hanging():
     """已有挂起请求时第二次询问立即落地默认答案，等待线程不会悬挂。"""
     async def main() -> None:
