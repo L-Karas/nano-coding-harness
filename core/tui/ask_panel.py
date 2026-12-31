@@ -39,12 +39,13 @@ class AskPanel:
     def sync(self) -> None:
         """把当前视图幂等地落到部件。
 
-        无询问：收起两个列表、复位输入条（只做一次）。
+        无询问：清除状态行提示覆盖层、收起两个列表、复位输入条（只做一次）。
         有询问：显示对应列表；首次显示时设默认高亮并聚焦；进入 Other 时启用输入条。
-        状态行同步显示操作提示（Other 模式停表）。
+        状态行以提示覆盖层显示操作提示（Other 模式停表），不改基础状态。
         """
         view = self._asks.view()
         if view is None:
+            self._parts.status.clear_overlay()
             self._hide()
             return
         self._parts.prompt.disabled = not view.other_mode
@@ -52,7 +53,7 @@ class AskPanel:
             self._show_yes_no(view.request.kind)
         else:
             self._show_clarify(view)
-        self._parts.status.set_text(self._hint(view), spin=not view.other_mode)
+        self._parts.status.set_overlay(self._hint(view), spin=not view.other_mode)
 
     def _show_yes_no(self, kind: AskKind) -> None:
         """显示 Yes/No 列表（权限确认 / 确认共用 #perm-list），只在从其它状态进入时做一次性动作。

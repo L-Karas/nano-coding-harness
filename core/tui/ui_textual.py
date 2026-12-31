@@ -161,6 +161,8 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
             call_on_app_thread=lambda fn: self.call_from_thread(fn),
         )
         self._confirm_action: Optional[Callable[[], None]] = None  # 挂起 Yes/No 确认的 Yes 动作
+        # 挂起 Yes/No 确认的有效性判定（前提失效时由 _expire_stale_confirm 自动按 No 收起）
+        self._confirm_still_valid: Optional[Callable[[], bool]] = None
         self.right_panel = RightPanel(  # 折叠态 / 宽度 / 手动展开意图的唯一真值
             self.parts,
             on_layout_changed=lambda: self.call_after_refresh(self._refresh_footer),
@@ -250,11 +252,14 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
     def _progress_sync(self) -> None:
         """任务栏进度与输入栏占位/启用态的唯一决策点（等待作答 > 运行中 > 后台运行 > 空闲）。
 
-        任务栏：前台回合 Turn.busy、runtime 回合、后台任务、子代理任一在跑即动态条；
-        权限 / clarify / 确认挂起时黄色。输入栏：回合运行中不禁用但占位提示 Esc 中断，
-        跨回合有后台工作时占位提示 Esc 取消；挂起询问期间由 AskPanel 管理，不覆盖。
+        先让前提已失效的 Yes/No 确认自动按 No 收起（回合开始或前提不再成立；其收尾已完成
+        重估，直接返回）。任务栏：前台回合 Turn.busy、runtime 回合、后台任务、子代理任一在跑
+        即动态条；权限 / clarify / 确认挂起时黄色。输入栏：回合运行中不禁用但占位提示 Esc
+        中断，跨回合有后台工作时占位提示 Esc 取消；挂起询问期间由 AskPanel 管理，不覆盖。
         每次实时重算并以写去重，可被 1s 兜底 tick 反复调用。
         """
+        if self._expire_stale_confirm():
+            return
         if self.asks.view() is not None:
             self._progress_waiting()
         elif self._turn_active() or self._background_active():
@@ -280,12 +285,12 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
             prompt.placeholder = placeholder
 
     def _cancel_asks(self) -> bool:
-        """取消挂起询问（回合收尾兜底）；挂起 Yes/No 确认的 Yes 动作一并丢弃。
+        """取消挂起询问（回合收尾兜底）；挂起 Yes/No 确认的动作与有效性判定一并丢弃。
 
         Returns:
             确实关闭了挂起询问为 True。
         """
-        self._confirm_action = None
+        self._clear_confirm()
         return self.ask_panel.cancel()
 
     def on_resize(self, event: events.Resize) -> None:
@@ -376,9 +381,13 @@ class ChatApp(_CommandFlow, _DockInteractions, App):
             spin: 是否显示 spinner 动画。
 
         Returns:
-            旧状态 (文本, 是否动画)；状态上下文从不嵌套，退出时恢复旧状态即可。
+            旧状态 (文本, 是否动画)；配对的 _restore_status() 恢复。
         """
         return self.parts.status.swap(text, spin=spin)
+
+    def _restore_status(self, shown: str, previous: tuple[str, bool]) -> None:
+        """恢复状态上下文进入前的基础状态（规则见 `_StatusLine.restore`）。"""
+        self.parts.status.restore(shown, previous)
 
     def _notify(self, message: str, title: str = "", severity: str = "information") -> None:
         """显示即时 toast。

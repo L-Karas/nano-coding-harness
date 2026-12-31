@@ -19,7 +19,10 @@ Todos、后台任务与子代理存于进程级 `RuntimeState`（ADR-0004 / ADR-
   停靠区 `#perm-list`（`✓ Yes` / `✗ No` 两行，默认高亮 No，↑/↓ 或点击切换，Enter 确认高亮项，
   Esc 等价于 No）；确认挂起期间输入栏禁用、焦点在列表，状态行显示问句与操作提示
   （`{question}  ↑/↓ Yes/No · Enter confirm · Esc cancel`），不插聊天卡片。挂起确认时若有权限
-  确认 / clarify 请求到来，先按 No 取消确认（丢弃 Yes 动作）再接受新请求。
+  确认 / clarify 请求到来，先按 No 取消确认（丢弃 Yes 动作）再接受新请求。挂起确认的前提失效时
+  同样按 No 自动收起并丢弃 Yes 动作：回合开始（含 auto_loop 自动回合），或确认依赖的运行中
+  后台工作发生变化（会话切换 / 删除按 `running_work_count()` 与发起时不一致判定，跨回合 Esc 按
+  发起时的可取消集合变化判定）；由 `_progress_sync` 1s 轮询实时重算触发。
 - **清场**：确认（或无需确认）后 `RuntimeState.drain_work()` 在锁内取走运行中条目与已完成未消费
   的结果，清空 todos / background / background_results / subagents / cancels，锁外逐个投递取消
   （投递失败只记 warning）；`drain_notifications()` 把运行中的记为 `cancelled`
@@ -45,6 +48,10 @@ Todos、后台任务与子代理存于进程级 `RuntimeState`（ADR-0004 / ADR-
   跨回合有后台工作运行中占位 `Background tasks running… Esc to cancel`；空闲为 `PLACEHOLDER`；
   挂起询问期间由 AskPanel 管理（不覆盖）。占位与启用态统一由 `_progress_sync` 派生（1s 轮询
   兜底），`Turn.start` 不再置 `prompt.disabled=True`，`Turn.finish` 不再直接写占位 / 禁用。
+  状态行分两层：基础状态（回合 / 状态上下文写入）与挂起询问提示（AskPanel 的 overlay，只覆盖
+  显示、不改基础状态）。状态上下文（Thinking… / Working…）退出时仅当基础状态仍是该上下文写入
+  的文本才恢复进入前的状态；询问提示不进入上下文快照，收起后自动回到当前基础状态（自动回合
+  的 Thinking… 不会被确认收起清掉），也不会把已收起的确认问句写回状态行。
   回合运行中按 Enter 提交普通消息、`/new`、`/compact` 被拒并弹 toast
   `Agent is still running — press Esc to interrupt, then send`（title `⏳ Busy`）；只有被消费的
   提交才清空输入栏，被拒时保留文本。

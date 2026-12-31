@@ -4,8 +4,9 @@
 - 会话切换（/new、/sessions 选会话、删当前会话、/fork）统一清场：无运行中后台时直接切，
   有运行中后台时先 Yes/No 确认，确认后把被取消 / 已完成未消费的后台通知写入旧会话存档并清 todo；
 - 回合运行中（前台或自动回合）输入栏不禁用，发送被拒弹 notify 且保留文本；
-- 跨回合 Esc：有运行中后台工作时先确认取消；
-- 占位按状态派生（挂起询问 > 回合中 > 后台运行中 > 空闲）。
+- 跨回合 Esc：有运行中后台工作时先确认取消；确认前提失效（后台工作完成 / 集合变化 /
+  回合开始）时自动按 No 收起；
+- 占位按状态派生（挂起询问 > 回合中 > 后台运行中 > 空闲）；状态行提示覆盖层不污染回合状态。
 """
 from __future__ import annotations
 
@@ -18,6 +19,7 @@ from core.config import PATHS
 from core.runtime_state import BackgroundEntry, CompletedBackground, RuntimeState, TodoEntry, WorkDrain
 from core.template import BACKGROUND_CANCELLED_PROMPT
 from core.tools import ToolResult
+from core.tui import render
 from core.tui.ask import AskKind
 from core.tui.theme import BACKGROUND_PLACEHOLDER, BUSY_PLACEHOLDER, PLACEHOLDER
 from tests.support import chat_app, mark_busy, render_bridge
@@ -25,6 +27,19 @@ from tests.support import chat_app, mark_busy, render_bridge
 
 def _status_text(app) -> str:
     return app.query_one("#status")._text
+
+
+class _Runtime:
+    """最小 runtime 替身：is_running 可切换，interrupt 空操作。"""
+
+    def __init__(self) -> None:
+        self.running = False
+
+    def is_running(self) -> bool:
+        return self.running
+
+    def interrupt(self) -> bool:
+        return False
 
 
 def _session_records(session_id: str) -> list[dict]:
@@ -272,7 +287,8 @@ def test_permission_preempts_pending_confirm_and_discards_action():
         state = RuntimeState()
         async with chat_app(runtime_state=state) as (app, pilot):
             ran: list[str] = []
-            app._open_confirm("Cancel 1 running background task(s)?", lambda: ran.append("yes"))
+            app._open_confirm("Cancel 1 running background task(s)?", lambda: ran.append("yes"),
+                              still_valid=lambda: True)
             await pilot.pause()
             assert app.asks.view().request.kind is AskKind.CONFIRM
 
@@ -371,15 +387,6 @@ def test_fork_with_running_background_confirms_before_forking(session_manager):
 
 def test_placeholder_derivation_and_send_rejection_keeps_text():
     """占位按状态派生（后台运行 / 回合运行 / 空闲），回合中发送被拒保留文本。"""
-    class _Runtime:
-        running = False
-
-        def is_running(self) -> bool:
-            return self.running
-
-        def interrupt(self) -> bool:
-            return False
-
     async def main() -> None:
         state = RuntimeState()
         runtime = _Runtime()
@@ -412,5 +419,142 @@ def test_placeholder_derivation_and_send_rejection_keeps_text():
             runtime.running = False
             app._progress_sync()
             assert prompt.placeholder == BACKGROUND_PLACEHOLDER, "自动回合结束回到后台运行占位"
+
+    asyncio.run(main())
+
+
+def test_escape_confirm_expires_when_background_work_completes():
+    """Esc 确认挂起期间后台任务完成：前提失效，确认按 No 自动收起，状态行不残留问句。"""
+    async def main() -> None:
+        state = RuntimeState()
+        async with chat_app(runtime_state=state) as (app, pilot):
+            bg = state.allocate_background_id()
+            state.register_background(bg, "terminal(pytest)")
+            cancelled: list[str] = []
+            state.attach_cancel(bg, lambda: cancelled.append(bg))
+
+            app.action_deny_permission()
+            await pilot.pause()
+            assert app.asks.view() is not None
+
+            state.complete_background(bg, ToolResult(content="ok"))
+            app._progress_sync()
+            await pilot.pause()
+
+            assert app.asks.view() is None, "后台工作结束：确认自动按 No 收起"
+            assert cancelled == [], "自动收起不执行取消"
+            assert "Cancel" not in _status_text(app)
+            assert not app._prompt().disabled, "确认收起后输入栏恢复可用"
+
+    asyncio.run(main())
+
+
+def test_escape_confirm_expires_when_auto_turn_starts():
+    """Esc 确认挂起期间自动回合开始：自动按 No 收起，占位回到回合运行中提示。"""
+    async def main() -> None:
+        state = RuntimeState()
+        runtime = _Runtime()
+        async with chat_app(runtime_state=state, runtime=runtime) as (app, pilot):
+            bg = state.allocate_background_id()
+            state.register_background(bg, "terminal(pytest)")
+            state.attach_cancel(bg, lambda: None)
+
+            app.action_deny_permission()
+            await pilot.pause()
+            assert app.asks.view() is not None
+
+            runtime.running = True  # 挂起确认期间 auto_loop 自动回合开始
+            app._progress_sync()
+            await pilot.pause()
+
+            assert app.asks.view() is None, "回合开始：跨回合确认自动按 No 收起"
+            assert "Cancel" not in _status_text(app)
+            assert app._prompt().placeholder == BUSY_PLACEHOLDER
+            assert not app._prompt().disabled
+
+    asyncio.run(main())
+
+
+def test_escape_confirm_expires_via_poll_during_auto_turn_status_context():
+    """原始复现路径：确认挂起期间后台完成并进入自动回合状态上下文，1s 轮询过期确认后
+    自动回合的状态提示保持显示，上下文退出后回到空闲状态，不残留确认问句。"""
+    async def main() -> None:
+        state = RuntimeState()
+        runtime = _Runtime()
+        async with chat_app(runtime_state=state, runtime=runtime) as (app, pilot):
+            with render_bridge(app):
+                bg = state.allocate_background_id()
+                state.register_background(bg, "terminal(pytest)")
+                state.attach_cancel(bg, lambda: None)
+
+                app.action_deny_permission()
+                await pilot.pause()
+                assert "Cancel 1 running background task(s)?" in _status_text(app)
+
+                state.complete_background(bg, ToolResult(content="ok"))
+                runtime.running = True  # auto_loop 自动回合开始
+                with render.render_thinking_status():
+                    await pilot.pause(1.2)  # 等 1s 轮询触发前提重算，过期确认
+                    assert app.asks.view() is None, "轮询应自动收起前提失效的确认"
+                    assert _status_text(app) == "Thinking...", "自动回合的状态提示不得被确认收起清掉"
+
+                await pilot.pause()
+                assert _status_text(app) == "", "上下文退出后回到空闲状态，不残留确认问句"
+
+    asyncio.run(main())
+
+
+def test_escape_confirm_expires_when_cancellable_set_changes():
+    """确认问句的 n 以发起时的可取消集合为准：有一条完成后集合变化，确认按 No 收起。"""
+    async def main() -> None:
+        state = RuntimeState()
+        async with chat_app(runtime_state=state) as (app, pilot):
+            bg1 = state.allocate_background_id()
+            bg2 = state.allocate_background_id()
+            cancelled: list[str] = []
+            for bg in (bg1, bg2):
+                state.register_background(bg, "terminal(pytest)")
+                state.attach_cancel(bg, lambda bg=bg: cancelled.append(bg))
+
+            app.action_deny_permission()
+            await pilot.pause()
+            assert "Cancel 2 running background task(s)?" in _status_text(app)
+
+            state.complete_background(bg1, ToolResult(content="ok"))
+            app._progress_sync()
+            await pilot.pause()
+
+            assert app.asks.view() is None, "可取消集合变化：确认自动按 No 收起"
+            assert cancelled == [], "自动收起不执行取消"
+
+    asyncio.run(main())
+
+
+def test_session_switch_confirm_expires_when_background_work_completes(session_manager):
+    """/new 确认挂起期间后台工作完成：确认自动按 No 收起，不切换会话。"""
+    async def main() -> None:
+        state = RuntimeState()
+        async with chat_app(runtime_state=state) as (app, pilot):
+            app._manager = session_manager
+            session_manager.new_session()
+            session_manager.add_message({"role": "user", "content": "hi"})
+            current = session_manager.current_session
+            bg = state.allocate_background_id()
+            state.register_background(bg, "terminal(pytest)")
+            state.attach_cancel(bg, lambda: None)
+
+            prompt = app._prompt()
+            prompt.text = "/new"
+            await pilot.press("enter")
+            await pilot.pause()
+            assert app.asks.view() is not None
+
+            state.complete_background(bg, ToolResult(content="ok"))
+            app._progress_sync()
+            await pilot.pause()
+
+            assert app.asks.view() is None
+            assert "Cancel" not in _status_text(app)
+            assert session_manager.current_session == current, "过期确认按 No：不执行切换"
 
     asyncio.run(main())

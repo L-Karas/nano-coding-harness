@@ -285,14 +285,15 @@ def _status_context(text: str):
         text: 状态文本。
 
     Yields:
-        None；退出时恢复进入前的状态（busy「处理中…」动画无缝续播）。
+        None；退出时按 `_StatusLine.restore` 规则恢复进入前的基础状态（busy「处理中…」动画
+        无缝续播）。
     """
     previous = _exec(lambda app: app._status_swap(text, spin=True))
     try:
         yield
     finally:
         if previous is not None:
-            _exec(lambda app: app._set_status_text(*previous))
+            _exec(lambda app: app._restore_status(text, previous))
 
 
 def render_thinking_status(message: str = "Thinking..."):

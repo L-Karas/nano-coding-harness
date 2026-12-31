@@ -113,7 +113,8 @@ class _CommandFlow:
         self.screen.dismiss((None, False))  # 关掉 /sessions 弹窗，主屏弹确认
         self._open_confirm(
             f"Cancel {count} running background task(s) and delete this session?",
-            lambda: self._delete_current_session(session_id))
+            lambda: self._delete_current_session(session_id),
+            still_valid=lambda: self._runtime_state.snapshot().running_work_count() == count)
         return True
 
     def _delete_current_session(self, session_id: str) -> None:
@@ -365,7 +366,8 @@ class _CommandFlow:
             self._commit_session_switch(action)
             return
         self._open_confirm(question.format(n=count),
-                           lambda: self._commit_session_switch(action))
+                           lambda: self._commit_session_switch(action),
+                           still_valid=lambda: self._runtime_state.snapshot().running_work_count() == count)
 
     def _commit_session_switch(self, action: Callable[[], None]) -> None:
         """执行切换：先清场（旧会话写注入通知、清空运行时状态与 todos），再执行 action。

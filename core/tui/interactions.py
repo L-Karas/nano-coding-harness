@@ -1,10 +1,11 @@
 """停靠区交互的事件路由：状态在 AskState（core.tui.ask），部件在 AskPanel（core.tui.ask_panel）。
 
 本模块把 Textual 事件翻译成「改状态 → sync」并处理作答后的回合收尾；不持自有状态：
-挂起确认的 Yes 动作存放在宿主（ChatApp._confirm_action）。
+挂起确认的 Yes 动作与有效性判定存放在宿主（ChatApp._confirm_action / _confirm_still_valid）。
 
 宿主契约（ChatApp 提供）：asks、ask_panel、board、turn（Turn）、_interrupt、_runtime（_agent_running）、
-_runtime_state、_confirm_action、_prompt()、_progress_sync()、_set_status_text()、_notify()、notify()。
+_runtime_state、_confirm_action / _confirm_still_valid、_prompt()、_progress_sync()、_set_status_text()、
+_notify()、notify()。
 """
 
 from __future__ import annotations
@@ -76,12 +77,19 @@ class _DockInteractions:
         self._progress_sync()
         return True
 
-    def _open_confirm(self, question: str, on_yes: Callable[[], None]) -> None:
+    def _open_confirm(
+        self,
+        question: str,
+        on_yes: Callable[[], None],
+        *,
+        still_valid: Callable[[], bool],
+    ) -> None:
         """挂起一个 Yes/No 确认（与权限确认共用停靠区列表与 AskState 槽位）。
 
         Args:
             question: 状态行显示的确认问句。
-            on_yes: 选择 Yes 时执行的动作；No / Esc / 被抢占时丢弃。
+            on_yes: 选择 Yes 时执行的动作；No / Esc / 被抢占 / 前提失效时丢弃。
+            still_valid: 有效性判定；返回 False 时确认自动按 No 收起（回合开始同样自动收起）。
 
         已有挂起询问时不排队：记日志并 toast 告知，由用户先处理挂起询问。
         """
@@ -90,17 +98,52 @@ class _DockInteractions:
             self._notify("Another prompt is pending — action cancelled", title="⚠️ Confirm")
             return
         self._confirm_action = on_yes
+        self._confirm_still_valid = still_valid
         self.ask_panel.sync()
         self._progress_sync()
 
     def _preempt_confirm(self) -> None:
         """权限确认 / clarify 到来时：若挂起的是 Yes/No 确认，先按 No 取消确认再让新询问接管。"""
-        view = self.asks.view()
-        if view is None or view.request.kind is not AskKind.CONFIRM:
+        if not self._pending_confirm():
             return
         _LOGGER.info("[Confirm] preempted by a permission / clarify prompt; treated as no")
-        self._confirm_action = None
+        self._clear_confirm()
         self.ask_panel.cancel()
+
+    def _expire_stale_confirm(self) -> bool:
+        """挂起的 Yes/No 确认前提失效时自动按 No 收起（不执行 Yes 动作）。
+
+        确认只在「无回合在跑且存在运行中后台工作」时发起（会话切换 / 跨回合 Esc）。挂起期间
+        回合开始（含 auto_loop 自动回合）或 still_valid 判定前提不再成立时，确认自动收起。
+
+        Returns:
+            确实收起了挂起确认为 True（调用方已重估界面，无需重复派生）。
+        """
+        if not self._pending_confirm():
+            return False
+        if not self._turn_active() and self._confirm_still_valid():
+            return False
+        _LOGGER.info("[Confirm] pending confirmation expired (turn active or premise no longer holds); "
+                     "treated as no")
+        self._clear_confirm()
+        expired = self.ask_panel.cancel()
+        if expired:
+            self._after_ask(True)
+        return expired
+
+    def _pending_confirm(self) -> bool:
+        """是否有挂起的 Yes/No 确认。
+
+        Returns:
+            AskState 中挂起的是 CONFIRM 时为 True。
+        """
+        view = self.asks.view()
+        return view is not None and view.request.kind is AskKind.CONFIRM
+
+    def _clear_confirm(self) -> None:
+        """丢弃挂起的 Yes/No 确认动作与有效性判定。"""
+        self._confirm_action = None
+        self._confirm_still_valid = None
 
     # ---------- 作答 ----------
 
@@ -118,7 +161,7 @@ class _DockInteractions:
         action = self._confirm_action if confirm else None
         closed = self.ask_panel.answer(value)
         if confirm and closed:
-            self._confirm_action = None
+            self._clear_confirm()
         self._after_ask(closed)
         if closed and value == "yes" and action is not None:
             action()
@@ -171,8 +214,11 @@ class _DockInteractions:
         work_ids = self._cancellable_work_ids()
         if not work_ids:
             return
-        self._open_confirm(f"Cancel {len(work_ids)} running background task(s)?",
-                           lambda: self._cancel_work_ids(work_ids))
+        expected = frozenset(work_ids)  # 问句中的 n 以该快照为准；集合变化即前提失效
+        self._open_confirm(
+            f"Cancel {len(work_ids)} running background task(s)?",
+            lambda: self._cancel_work_ids(work_ids),
+            still_valid=lambda: frozenset(self._cancellable_work_ids()) == expected)
 
     def _cancellable_work_ids(self) -> list[str]:
         """取当前可指名取消的后台任务 / 子代理 id（与右栏 ■ 同一 cancel_work 通道）。
@@ -197,22 +243,24 @@ class _DockInteractions:
             self._notify(f"Cancelled {cancelled} running background task(s)", title="⏹ Background")
 
     def _after_ask(self, closed: bool) -> None:
-        """询问关闭后的界面收尾。
+        """询问关闭后的界面收尾：重估进度并把焦点放回输入栏。
 
         Args:
             closed: 本次动作是否确实关闭了询问。
 
-        前台回合仍在跑：状态行回到 Working…、重估进度并把焦点放回输入栏；否则走 Turn.finish 就地
-        恢复界面（自动回合的占位与启用态由状态派生保持 Esc 中断提示）。
+        前台回合仍在跑：状态行回到 Working…；自动回合仍在跑：状态行由回合的状态上下文管理，
+        不得走 Turn.finish（自动回合没有对应的 Turn 收尾）；无回合时才走 Turn.finish 恢复空闲界面。
         """
         if not closed:
             return
         if self.turn.busy:
             self._set_status_text("Working…", spin=True)
             self._progress_sync()
-            self._prompt().focus()  # 询问挂起期间焦点在列表；回合仍在跑也把焦点放回输入栏
+        elif self._agent_running():
+            self._progress_sync()
         else:
             self.turn.finish()
+        self._prompt().focus()  # 询问挂起期间焦点在列表；收起后放回输入栏
 
     def _agent_running(self) -> bool:
         """判断 runtime 里是否有回合在跑。
